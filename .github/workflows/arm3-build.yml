@@ -1,0 +1,48 @@
+name: Build experimental Archie ARM3
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout ARM3 development branch
+        uses: actions/checkout@v4
+        with:
+          ref: arm3-experimental
+          persist-credentials: false
+      - name: Record source revision
+        run: git rev-parse HEAD | tee arm3-build-revision.txt
+      - name: Install Icarus Verilog
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+      - name: Run ARM3 simulations
+        run: bash sim/arm3/run.sh
+      - name: Compile with Quartus Prime Lite 17.0.2
+        shell: bash
+        run: |
+          set -o pipefail
+          df -h .
+          docker pull theypsilon/quartus-lite-c5:17.0.2
+          docker run --rm -v "$GITHUB_WORKSPACE:/project" -w /project --entrypoint /bin/bash theypsilon/quartus-lite-c5:17.0.2 -c 'set -e; quartus_sh --version; quartus_sh --flow compile Archie_ARM3.qpf' 2>&1 | tee quartus-arm3-build.log
+          test -s output_files/Archie_ARM3.rbf
+      - name: Upload experimental RBF
+        uses: actions/upload-artifact@v4
+        with:
+          name: Archie_ARM3-experimental
+          path: output_files/Archie_ARM3.rbf
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Quartus logs and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Quartus-reports
+          path: |
+            arm3-build-revision.txt
+            quartus-arm3-build.log
+            output_files/*.rpt
+            output_files/*.summary
+          if-no-files-found: warn
+          retention-days: 7
