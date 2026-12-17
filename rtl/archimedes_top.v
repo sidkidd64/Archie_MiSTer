@@ -19,7 +19,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 //
 
-module archimedes_top #(parameter CLKCPU)
+module archimedes_top #(parameter CLKCPU, parameter ARM3_MODE = 0)
 (
 	// base CPU Clock
 	input          CLKCPU_I,
@@ -153,7 +153,9 @@ wire [7:0]  ioc_dat_o;
 wire        rom_low_cs;
 wire [5:0]  ioc_cin, ioc_cout;
 
-a23_core ARM(
+wire rom_overlay_active;
+
+a23_core #(.ARM3_MODE(ARM3_MODE)) ARM(
 
 	.i_clk      ( CLKCPU_I     ),
 	.i_reset    ( RESET_I      ),
@@ -176,6 +178,7 @@ a23_core ARM(
 	.i_irq      ( cpu_irq      ),
 	.i_firq     ( cpu_firq     ),
 
+	.i_rom_overlay(rom_overlay_active),
 	.i_system_rdy(~RESET_I  )
 );
 
@@ -185,10 +188,11 @@ wire vid_we;
 wire snd_ack, snd_req;
 wire [31:0] cpu_dout;
 
-memc MEMC(
+memc #(.ARM3_MODE(ARM3_MODE)) MEMC(
 
 	.clkcpu        ( CLKCPU_I     ),
 	.rst_i         ( RESET_I      ),
+	.rom_overlay_o ( rom_overlay_active ),
 
 	.spvmd         ( cpu_spvmd    ),
 

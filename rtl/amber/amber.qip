@@ -12,3 +12,4 @@ set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) a23_alu
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) sram_byte_en.v ]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) sram_line_en.v ]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) a23_core.v ]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) arm3_fetch.v ]

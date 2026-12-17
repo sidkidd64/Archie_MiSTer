@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Requires Icarus Verilog 11 or later; no proprietary ROM or vendor models.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+iv=${IVERILOG:-iverilog}
+vvp=${VVP:-vvp}
+# IVL_BASE supports a locally extracted (not system-installed) Icarus package.
+args=()
+if [[ -n ${IVL_BASE:-} ]]; then args+=(-B "$IVL_BASE"); fi
+"$iv" "${args[@]}" -g2012 -s tb_arm3_fetch -o "$work/fetch" \
+    rtl/amber/arm3_fetch.v sim/arm3/tb_arm3_fetch.sv
+"$vvp" "$work/fetch"
+"$iv" "${args[@]}" -g2012 -Irtl/amber -s tb_arm3_core -o "$work/core" \
+    rtl/amber/{a23_core,a23_decode,a23_execute,a23_register_bank,a23_multiply,a23_alu,a23_barrel_shift,a23_coprocessor,arm3_fetch}.v \
+    rtl/{memc,memc_translator}.v sim/arm3/{cpu_export_stub.v,tb_arm3_core.sv}
+"$vvp" "$work/core"

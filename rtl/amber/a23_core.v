@@ -40,7 +40,7 @@
 //////////////////////////////////////////////////////////////////
 
 
-module a23_core
+module a23_core #(parameter ARM3_MODE = 0)
 (
 	input                       i_clk,
 	input                       i_reset,
@@ -48,6 +48,7 @@ module a23_core
 	input                       i_irq,              // Interrupt request, active high
 	input                       i_firq,             // Fast Interrupt request, active high
 	
+	input                       i_rom_overlay,      // MEMC reset overlay is active
 	input                       i_system_rdy,       // Amber is stalled when this is low
 	
 	// Wishbone Master I/F
@@ -79,6 +80,9 @@ wire                      exclusive;            // swap access
 wire                      cache_enable;         // Enabel the cache
 wire                      cache_flush;          // Flush the cache
 wire      [31:0]          cacheable_area;
+wire      [31:0]          updateable_area;
+wire      [31:0]          disruptive_area;
+wire                      cache_shared, cache_monitor, cache_config_flush;
 
 wire                      fetch_abort ;             // asserted when the fetch could not be completed.
 wire                      fetch_stall;          // when this is asserted all registers in all 3 pipeline 
@@ -161,6 +165,26 @@ assign decode_fault_address = dabt_trigger ? dabt_fault_address : iabt_fault_add
 assign decode_fault         = dabt_trigger | iabt_trigger;
 
 
+generate if (ARM3_MODE) begin: arm3_path
+arm3_fetch u_fetch (
+    .i_clk(i_clk), .i_reset(i_reset), .i_system_rdy(i_system_rdy),
+    .i_address(execute_address), .i_address_nxt(execute_address_nxt),
+    .i_address_valid(execute_address_valid),
+    .i_write_data(write_data), .i_write_enable(write_enable),
+    .i_byte_enable(byte_enable), .i_exclusive(exclusive),
+    .i_translate(translate), .i_rom_overlay(i_rom_overlay),
+    .i_cache_enable(cache_enable), .i_cache_shared(cache_shared),
+    .i_cache_monitor(cache_monitor), .i_cache_flush(cache_flush),
+    .i_cache_config_flush(cache_config_flush),
+    .i_cacheable_area(cacheable_area), .i_updateable_area(updateable_area),
+    .i_disruptive_area(disruptive_area),
+    .o_read_data(read_data), .o_fetch_abort(fetch_abort), .o_fetch_stall(fetch_stall),
+    .o_wb_adr(o_wb_adr), .o_wb_sel(o_wb_sel), .o_wb_we(o_wb_we),
+    .i_wb_dat(i_wb_dat), .o_wb_dat(o_wb_dat), .o_wb_cyc(o_wb_cyc),
+    .o_wb_stb(o_wb_stb), .i_wb_ack(i_wb_ack), .i_wb_err(i_wb_err),
+    .o_wb_tga(o_wb_tga)
+);
+end else begin: legacy_path
 a23_fetch u_fetch (
     .i_clk                              ( i_clk                             ),
     .i_reset                            ( i_reset                           ),
@@ -195,9 +219,10 @@ a23_fetch u_fetch (
     .i_wb_err                           ( i_wb_err                          ),
     .o_wb_tga                           ( o_wb_tga                          )
 );
+end endgenerate
 
 
-a23_decode u_decode (
+a23_decode #(.ARM3_MODE(ARM3_MODE)) u_decode (
     .i_clk                              ( i_clk                             ),
     .i_reset                            ( i_reset                           ),
     
@@ -205,8 +230,8 @@ a23_decode u_decode (
     .i_read_data                        ( read_data                         ),                                          
     .i_execute_address                  ( execute_address                   ),
     .i_adex                             ( adex                              ),
-    .i_iabt                             ( 1'd0                              ),
-    .i_dabt                             ( fetch_abort                       ),
+    .i_iabt                             ( ARM3_MODE && fetch_abort && !data_access ),
+    .i_dabt                             ( fetch_abort && (!ARM3_MODE || data_access) ),
     .i_abt_status                       ( 8'd0                              ),                                          
     
     .o_read_data                        ( read_data_s2                      ),                                          
@@ -367,7 +392,12 @@ a23_coprocessor u_coprocessor (
     .o_copro_read_data                  ( copro_read_data                   ),
     .o_cache_enable                     ( cache_enable                      ),
     .o_cache_flush                      ( cache_flush                       ),
-    .o_cacheable_area                   ( cacheable_area                    )
+    .o_cacheable_area                   ( cacheable_area                    ),
+    .o_updateable_area                  ( updateable_area                   ),
+    .o_disruptive_area                  ( disruptive_area                   ),
+    .o_cache_shared                     ( cache_shared                      ),
+    .o_cache_monitor                    ( cache_monitor                     ),
+    .o_cache_config_flush               ( cache_config_flush                )
 );
 
 endmodule

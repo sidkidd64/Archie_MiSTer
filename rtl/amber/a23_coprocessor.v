@@ -58,7 +58,12 @@ input       [31:0]          i_fault_address,  // the address that caused the fau
 output reg  [31:0]          o_copro_read_data,
 output                      o_cache_enable,
 output                      o_cache_flush,
-output      [31:0]          o_cacheable_area 
+output      [31:0]          o_cacheable_area,
+output      [31:0]          o_updateable_area,
+output      [31:0]          o_disruptive_area,
+output                      o_cache_shared,
+output                      o_cache_monitor,
+output                      o_cache_config_flush
 );
 
 // Bit 0 - Cache on(1)/off
@@ -94,6 +99,15 @@ wire       copro15_reg1_write;
 assign o_cache_enable   = cache_control[0];
 assign o_cache_flush    = copro15_reg1_write;
 assign o_cacheable_area = cacheable_area;
+assign o_updateable_area = updateable_area;
+assign o_disruptive_area = disruptive_area;
+assign o_cache_shared = cache_control[1];
+assign o_cache_monitor = cache_control[2];
+// Changing the address-space tagging scheme invalidates existing tags.
+// Allow switching cache enable off and on without invalidating the cache.
+assign o_cache_config_flush = !i_fetch_stall && i_copro_operation == 2'd2 &&
+                             i_copro_crn == 4'd2 &&
+                             cache_control[1] != i_copro_write_data[1];
               
 // ---------------------------
 // Capture an access fault address and status

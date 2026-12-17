@@ -31,6 +31,7 @@ vlog -O0 +incdir+./../rtl/amber/  ../rtl/amber/a23_alu.v ^
 ../rtl/amber/a23_core.v ^
 ../rtl/amber/a23_decode.v ^
 ../rtl/amber/a23_execute.v ^
+../rtl/amber/arm3_fetch.v ^
 ../rtl/amber/a23_fetch.v ^
 ../rtl/amber/a23_multiply.v ^
 ../rtl/amber/a23_ram_register_bank.v ^

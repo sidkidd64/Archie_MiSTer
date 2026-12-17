@@ -1,0 +1,8 @@
+# Experimental separate project to keep the standard Archie.qpf unchanged.
+# Use the same board, pin assignments, MiSTer framework and timing constraints.
+source Archie.qsf
+set_global_assignment -name VERILOG_MACRO "ARCHIE_ARM3=1"
+# Quartus 17's parallel synthesis IPC may fail in restricted environments.
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 1
+set_global_assignment -name PARALLEL_SYNTHESIS OFF
+set_global_assignment -name SMART_RECOMPILE OFF

@@ -281,7 +281,14 @@ wire [15:0] ide_readdata;
 wire        fdd_led;
 wire        hdd_led;
 
-archimedes_top #(CLKSYS) ARCHIMEDES
+// Build-time selection: upstream core remains the default. The separate
+// Archie_ARM3.rbf build selects the experimental 25/8 MHz CPU upgrade.
+`ifdef ARCHIE_ARM3
+localparam ARM3_MODE = 1;
+`else
+localparam ARM3_MODE = 0;
+`endif
+archimedes_top #(.CLKCPU(CLKSYS), .ARM3_MODE(ARM3_MODE)) ARCHIMEDES
 (
 	.CLKCPU_I	    ( clk_sys        ),
 	.CLKPIX_I	    ( CLK_VIDEO      ),

@@ -1,0 +1,93 @@
+# Archie ARM3 experiment — development milestone 1
+
+Target: Acorn A3000 with an ARM3 upgrade (25 MHz FCLK / 8 MHz MCLK).
+Upstream: MiSTer-devel/Archie_MiSTer, commit
+`f12623a9f2dbb080fdf5f0302ad715b375633c92`.
+
+## Design
+
+- Keep Amber A23's ARMv2a execution pipeline, existing ARM3 ID
+  (0x41560300), and CP15. A separate fetch path is instantiated only for
+  the new ARM3 project.
+- 4 KiB unified virtual-address cache, four sets of 64 ways, 16 bytes per
+  line, pseudo-random replacement after filling empty ways. Read allocate;
+  write through with byte enables. A fill is not made valid until all four
+  words are accepted; errored fills/writes cannot corrupt valid data.
+- CP15 control, cacheable, updateable, disruptive masks, c1 flush, and
+  shared/separate user and supervisor tags. SWP reads bypass L1. Writes
+  always use the bus. User-mode CP15 transfer instructions trap.
+- Keep the 42 MHz hardware domain and existing MEMC, VIDC, IOC and SDRAM
+  domains. Fractional enables supply exactly 25/42 and 8/42 of the master
+  clock edges over 42 cycles. Cache-off and monitor modes use MCLK-paced
+  CPU advancement. External transfers use MCLK-paced requests and CPU
+  retirement. One complete Wishbone cycle per word avoids the native
+  MEMC adapter's assumptions about bursts.
+- RAM overlay, physical RAM, IOC and low ROM/VIDC/MEMC ranges bypass L1;
+  high ROM reads can be cached. Physical writes and MEMC mapping/control
+  writes conservatively flush the cache in addition to the CP15 mask.
+  Explicit bus error termination avoids an invalid-address deadlock.
+
+## Limits
+
+This is a functional ARM3-compatible experiment, not a transistor-level
+replica, not cycle accurate, and not a verified RISC OS implementation.
+The average 25/8 MHz enables are not separate physical clock oscillators.
+A miss retires only after a complete four-word fill, rather than original
+ARM3 critical-word-first CPU restart. SDRAM, MEMC and DMA timings are
+still the existing MiSTer implementation; exact N/S cycles, resynchronizing
+FCLK/MCLK latency and historical peripheral access timing are future work.
+The monitor control bit slows the CPU but does not recreate external
+logic-analyzer tracing pins. SWP keeps Wishbone CYC active between accesses,
+but exact historical external DMA lock timing is not reproduced.
+Only the portions of ROM the present MEMC actually backs are cacheable.
+Test caches are synchronously read and use virtual lookahead; the
+historical CAM/BRAM implementation and replacement sequence are not cloned.
+
+The existing project `Archie.qpf` is the fallback; no OSD mode switch yet.
+Use the separate `Archie_ARM3.qpf` for the experiment.
+
+## Simulate
+
+`bash sim/arm3/run.sh` (Icarus Verilog).
+The standalone fetch test checks fills, cache hits, full set associativity,
+clock ratios and sustained 25/42 cache-hit throughput, write-through/bytes, SWP, CP15 masks, flushes, cache disable,
+abort and reset. The integration test runs original ARMv2a test instructions
+on Amber and the actual MEMC RTL with a simplified SDRAM slave; validates
+CP15 identification/settings, the ROM overlay transition, RAM read/write,
+SWP, cache activity, a four-word video DMA request through MEMC, and a data-abort vector for an unmapped logical address. It does not boot RISC OS or instantiate VIDC,
+IOC, peripherals or the complete MiSTer system.
+
+## Build
+
+In Quartus Prime Lite 17.0.2 with Cyclone V support:
+
+```sh
+quartus_sh --flow compile Archie_ARM3.qpf
+```
+
+This should produce `output_files/Archie_ARM3.rbf`. Before running it,
+check the fitter and TimeQuest reports for resource usage, negative timing
+slack and errors.
+
+Alternative with Docker:
+```sh
+docker run --rm -v "$PWD:/build" -w /build ghcr.io/raetro/quartus:mister \
+    quartus_sh --flow compile Archie_ARM3.qpf
+```
+
+A manually triggered GitHub Actions workflow runs tests, compiles and
+retains the candidate bitstream and reports. The separate project does not
+replace the established Archie release. No RISC OS ROM is included in
+the experimental source archive.
+
+## Hardware validation plan
+
+1. Preserve original Archie RBF and back up the existing Archie configuration
+   and disk images. Test with disposable copies of disks.
+2. Load the experimental RBF with your existing legal RISC OS ROM.
+3. Check ROM boot, desktop, keyboard/mouse, video/audio, floppy and IDE.
+4. In RISC OS 3 check `*Cache`, `*Cache Off`, `*Cache On` and test
+   programs that change MEMC mappings or use DMA. Compare with the
+   original core, including cache-off compatibility.
+5. Benchmark cold/hot instruction and data loops against a real 25 MHz ARM3
+   A3000 with 8 MHz memory, then tune the FCLK/MCLK cycle model.

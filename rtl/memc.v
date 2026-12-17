@@ -26,10 +26,11 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-module memc
+module memc #(parameter ARM3_MODE = 0)
 (
 	input         clkcpu,
 	input         rst_i,
+	output        rom_overlay_o,
 
 	// cpu bus.
 	input         cpu_we,
@@ -83,6 +84,7 @@ parameter INITIAL_SCREEN_BASE = 19'h0_0000;
 parameter INITIAL_SCREEN_SIZE = 19'h4_b000;
 
 reg 			rom_overlay;
+assign rom_overlay_o = rom_overlay;
 
 reg [18:0] 	cur_address; // actual
 reg [18:0] 	cur_init;
@@ -407,7 +409,11 @@ wire   address_valid = (logcs & table_valid) | rom_low_cs| ioc_cs | memw | table
 wire   err           = ~address_valid;
 
 assign cpu_ack       = (mem_we_o ? mem_ack_i : cache_ack) & ~err;
-assign cpu_err       = cpu_load ? mem_ack_i & err : 1'b0;
+// In the ARM3 path an invalid address must terminate the CPU bus cycle.
+ // The legacy implementation waited for SDRAM ACK while also suppressing
+ // SDRAM CYC on errors, which can never complete an invalid access.
+assign cpu_err       = ARM3_MODE ? (cpu_cyc & cpu_stb & err) :
+                                   (cpu_load ? mem_ack_i & err : 1'b0);
 assign cpu_dout      = cache_data[caddr[3:2]];
 wire   cpu_mem_we    = cpu_we & ((phycs & spvmd) | (table_valid & logcs)) & ~romcs;
 

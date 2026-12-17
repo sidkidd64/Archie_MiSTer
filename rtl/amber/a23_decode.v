@@ -41,7 +41,7 @@
 //////////////////////////////////////////////////////////////////
 // altera message_off 10935
 
-module a23_decode
+module a23_decode #(parameter ARM3_MODE = 0)
 (
 input                       i_clk,
 input                       i_reset,
@@ -554,7 +554,8 @@ assign dabt_request = dabt_reg || i_dabt;
 // undefined instrution interrupt
 assign und_request  =   itype == CODTRANS || 
                         itype == COREGOP  || 
-                      ( itype == CORTRANS && instruction[11:8] != 4'd15 );
+                      ( itype == CORTRANS && (instruction[11:8] != 4'd15 ||
+                         (ARM3_MODE && i_execute_status_bits[1:0] == 2'b00)) );
 
 
   // in order of priority !!                 
