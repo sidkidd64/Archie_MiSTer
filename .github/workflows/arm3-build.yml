@@ -6,7 +6,7 @@ permissions:
 jobs:
   arm3:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 75
     steps:
       - name: Checkout ARM3 development branch
         uses: actions/checkout@v4
@@ -25,7 +25,25 @@ jobs:
           set -o pipefail
           df -h .
           docker pull theypsilon/quartus-lite-c5:17.0.2
-          docker run --rm -v "$GITHUB_WORKSPACE:/project" -w /project --entrypoint /bin/bash theypsilon/quartus-lite-c5:17.0.2 -c 'set -e; quartus_sh --version; quartus_sh --flow compile Archie_ARM3.qpf' 2>&1 | tee quartus-arm3-build.log
+          # Print a heartbeat even when Quartus itself buffers its stdout.
+          (
+            while sleep 60; do
+              {
+              echo "=== Quartus heartbeat $(date -u +%T) UTC ==="
+              docker top arm3-quartus -eo pid,ppid,stat,etime,time,pcpu,rss,comm || true
+              for f in db/Archie_ARM3.map.qmsg db/Archie_ARM3.fit.qmsg db/Archie_ARM3.asm.qmsg db/Archie_ARM3.sta.qmsg; do
+                if test -s "$f"; then
+                  stat -c '%y %s %n' "$f"
+                  tail -c 1000 "$f" | tr '\000' '?' || true
+                  echo
+                fi
+              done
+              } 2>&1 | tee -a quartus-heartbeat.log
+            done
+          ) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
+          timeout 60m docker run --rm --name arm3-quartus -v "$GITHUB_WORKSPACE:/project" -w /project --entrypoint /bin/bash theypsilon/quartus-lite-c5:17.0.2 -c 'set -e; quartus_sh --version; if command -v stdbuf >/dev/null; then exec stdbuf -oL -eL quartus_sh --flow compile Archie_ARM3.qpf; else exec quartus_sh --flow compile Archie_ARM3.qpf; fi' 2>&1 | tee quartus-arm3-build.log
           test -s output_files/Archie_ARM3.rbf
       - name: Upload experimental RBF
         uses: actions/upload-artifact@v4
@@ -42,6 +60,8 @@ jobs:
           path: |
             arm3-build-revision.txt
             quartus-arm3-build.log
+            quartus-heartbeat.log
+            db/Archie_ARM3.map.qmsg
             output_files/*.rpt
             output_files/*.summary
           if-no-files-found: warn
