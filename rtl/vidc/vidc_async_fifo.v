@@ -16,7 +16,8 @@ module vidc_async_fifo #(
 	input             rd_clk,
 	input             rd_rst,
 	input             rd_en,
-	output reg  [7:0] rd_data
+	output reg  [7:0] rd_data,
+	output reg        rd_valid
 );
 
 localparam PTR_WIDTH = ADDR_WIDTH + 1;
@@ -82,15 +83,18 @@ always @(posedge rd_clk) begin
 		rd_gray <= 0;
 		rd_byte <= 0;
 		rd_data <= 0;
+		rd_valid <= 0;
 		wr_gray_sync1 <= 0;
 		wr_gray_sync2 <= 0;
 	end
 	else begin
 		wr_gray_sync1 <= wr_gray;
 		wr_gray_sync2 <= wr_gray_sync1;
+		rd_valid <= 0;
 
 		if(rd_en) begin
 			if(!rd_empty) begin
+				rd_valid <= 1;
 				case(rd_byte)
 					2'd0: rd_data <= memory[rd_bin[ADDR_WIDTH-1:0]][7:0];
 					2'd1: rd_data <= memory[rd_bin[ADDR_WIDTH-1:0]][15:8];

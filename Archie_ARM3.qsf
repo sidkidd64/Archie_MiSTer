@@ -2,9 +2,10 @@
 # Use the same board, pin assignments, MiSTer framework and timing constraints.
 source Archie.qsf
 set_global_assignment -name VERILOG_MACRO "ARCHIE_ARM3=1"
-# Quartus 17.0.2 stalled in the timing-driven synthesis pass. Skip that
-# synthesis optimization only; the Fitter and TimeQuest still run normally.
-set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS OFF
+# The cache now uses M10K instead of a large inferred register array.
+# Retry timing-driven synthesis to address the real negative setup slack;
+# never loosen clock constraints to claim timing closure.
+set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS ON
 set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
 set_global_assignment -name PARALLEL_SYNTHESIS OFF
 set_global_assignment -name SMART_RECOMPILE OFF

@@ -26,7 +26,7 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-module vidc #(parameter CLKCPU)
+module vidc #(parameter CLKCPU = 42000000, parameter ARM3_MODE = 0)
 (
 	input 	 	  clkcpu, // cpu bus clock domain
 
@@ -91,6 +91,7 @@ reg [12:0]		cur_palette[1:3]; 	// border register.
 // audio clock domain signals
 wire [7:0] 		snd_sam_data;
 wire			   snd_sam_en;
+wire           snd_sam_valid;
 
 // pixel clock domain signals
 //delayed enable.
@@ -218,10 +219,30 @@ vidc_dmachannel SOUNDDMA (
 	.cpu_data	( viddat    ),
 	.ak			( sndak     ),
 	.rq			( sndrq     ),
+	.stall      ( 1'b0      ),
 
 	.dev_data	( snd_sam_data	),
-	.dev_ak		( snd_sam_en	)
+	.dev_ak		( snd_sam_en	),
+	.dev_valid  ( snd_sam_valid )
 );
+
+generate if (ARM3_MODE) begin : aligned_audio
+
+vidc_audio_aligned AUDIOMIXER(
+    .cpu_clk(clkcpu),
+    .cpu_wr(vidw),
+    .cpu_data(cpu_dat),
+    .aud_clk(clkaud),
+    .aud_ce(ceaud),
+    .aud_rst(rst_i),
+    .aud_data(snd_sam_data),
+    .aud_valid(snd_sam_valid),
+    .aud_en(snd_sam_en),
+    .aud_right(audio_r),
+    .aud_left(audio_l)
+);
+
+end else begin : legacy_audio
 
 vidc_audio AUDIOMIXER(
 
@@ -239,6 +260,8 @@ vidc_audio AUDIOMIXER(
     .aud_left   ( audio_l   )
     
  );
+
+end endgenerate
 
 integer c;
 

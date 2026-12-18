@@ -29,3 +29,6 @@ fi
 "$iv" "${args[@]}" -g2012 -s tb_memc_sound -o "$work/sound" \
     rtl/{memc,memc_translator}.v sim/arm3/tb_memc_sound.sv
 "$vvp" "$work/sound"
+"$iv" "${args[@]}" -g2012 -s tb_vidc_sound -o "$work/vidc_sound" \
+    rtl/vidc/{vidc_audio,vidc_dmachannel,vidc_async_fifo}.v sim/arm3/tb_vidc_sound.sv
+"$vvp" "$work/vidc_sound"

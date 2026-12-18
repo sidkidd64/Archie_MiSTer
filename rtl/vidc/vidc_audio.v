@@ -151,3 +151,104 @@ always @(posedge aud_clk) begin : block
 end
 
 endmodule
+
+// ARM3 candidate: the FIFO returns a registered byte one audio clock after
+// a read enable. Request the byte at its sample tick and mix it only when
+// rd_valid arrives. The old mixer mixed the previous byte into the current
+// stereo-image slot (rotating voices, especially audible with muted slots).
+// CPU and audio clocks are the same clk_sys on Archie; the VIDC sample rate
+// divider and logarithmic sample/stereo coefficients are kept unchanged.
+module vidc_audio_aligned (
+    input             cpu_clk,
+    input             cpu_wr,
+    input      [31:0] cpu_data,
+    input             aud_clk,
+    input             aud_ce,
+    input             aud_rst,
+    input      [7:0]  aud_data,
+    input             aud_valid,
+    output            aud_en,
+    output reg [15:0] aud_right,
+    output reg [15:0] aud_left
+);
+    reg [2:0] vidc_sir [0:7];
+    reg [8:0] vidc_sfr = 0;
+    reg [7:0] aud_delay_count;
+    reg [2:0] channel;
+    reg signed [15:0] sum_l, sum_r;
+    integer i;
+    initial for (i=0;i<8;i=i+1) vidc_sir[i] = 0;
+
+    // 0x60 names channel 7; make the three-bit wrap explicit instead of
+    // letting the array index expression widen 0-1 to an out-of-range value.
+    wire [2:0] sir_index = cpu_data[28:26] - 3'd1;
+    always @(posedge cpu_clk) if (cpu_wr) begin
+        if ({cpu_data[31:29],cpu_data[25:24]} == 5'b01100)
+            vidc_sir[sir_index] <= cpu_data[2:0];
+        if (cpu_data[31:28] == 4'b1100 && cpu_data[8])
+            vidc_sfr <= cpu_data[8:0];
+    end
+
+    function [15:0] mu2lin;
+        input [7:0] value;
+        begin
+            mu2lin = 16'hFF << value[7:5];
+            mu2lin = {4'b0000,mu2lin[15:8],4'b0000} +
+                     ({12'd0,value[4:1]} << value[7:5]);
+            if (value[0]) mu2lin = 16'd0 - mu2lin;
+        end
+    endfunction
+
+    wire signed [15:0] data = mu2lin(aud_data);
+    reg signed [15:0] slot_l, slot_r;
+    always @* begin
+        slot_l = 0;
+        slot_r = 0;
+        case (vidc_sir[channel])
+            1: slot_l = data;
+            2: begin slot_l = (data >>> 1) + (data >>> 2); slot_r = data >>> 2; end
+            3: begin slot_l = (data >>> 1) + (data >>> 3); slot_r = (data >>> 1) - (data >>> 3); end
+            4: begin slot_l = data >>> 1; slot_r = data >>> 1; end
+            5: begin slot_l = (data >>> 1) - (data >>> 3); slot_r = (data >>> 1) + (data >>> 3); end
+            6: begin slot_l = data >>> 2; slot_r = (data >>> 1) + (data >>> 2); end
+            7: slot_r = data;
+            default: begin slot_l = 0; slot_r = 0; end
+        endcase
+    end
+
+    // cedev & dev_ak in the FIFO now sees this pulse on the *same* edge as
+    // the divider expires. aud_valid marks the returned byte next cycle.
+    assign aud_en = !aud_rst && vidc_sfr[8] && aud_ce && (aud_delay_count == 0);
+    reg sample_pending;
+    always @(posedge aud_clk) begin
+        if (aud_rst || !vidc_sfr[8]) begin
+            channel <= 0;
+            aud_delay_count <= 8'hFF;
+            sample_pending <= 0;
+            sum_l <= 0; sum_r <= 0;
+            aud_left <= 0; aud_right <= 0;
+        end else begin
+            sample_pending <= aud_en;
+            if (aud_ce)
+                aud_delay_count <= aud_en ? vidc_sfr[7:0] : aud_delay_count - 1'd1;
+            if (sample_pending) begin
+                if (aud_valid) begin
+                    channel <= channel + 1'd1;
+                    if (channel == 7) begin
+                        aud_left <= sum_l + slot_l;
+                        aud_right <= sum_r + slot_r;
+                        sum_l <= 0; sum_r <= 0;
+                    end else begin
+                        sum_l <= sum_l + slot_l;
+                        sum_r <= sum_r + slot_r;
+                    end
+                end else begin
+                    // An empty FIFO does not advance its read pointer. Do
+                    // not advance stereo slot either: silence the output
+                    // during the gap and resume at the same slot on refill.
+                    aud_left <= 0; aud_right <= 0;
+                end
+            end
+        end
+    end
+endmodule

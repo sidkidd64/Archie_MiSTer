@@ -83,6 +83,26 @@ still invalidate. These are simulation results, not measured game performance.
 The VIDC mixer and its sample clock are unchanged in this candidate; hardware
 retest and timing closure remain necessary.
 
+### VIDC audio alignment (third hardware test)
+
+The ARM3-only aligned mixer requests a FIFO sample at the divider tick and
+mixes the returned byte only with its valid flag. The legacy mixer assigned
+the previous byte to the current stereo slot; the use of an explicit
+three-bit SIR index also makes the channel-7 register wrap unambiguous.
+The original divider, sample conversion and stereo weights are preserved.
+For an empty FIFO, mute the output while retaining the channel position until
+valid data resumes, rather than permanently shifting voices. This is a
+conservative underrun policy, not a measured model of an original VIDC's
+underrun behavior. The standard ARM2 build selects the original mixer.
+
+The new VIDC regression uses the real DMA FIFO and mixer, checks eight voices,
+seven stereo positions, positive/negative samples, slot cadence, and resumes
+a deliberately interrupted DMA burst. It does not assess analogue filtering.
+
+The third build also retries Quartus timing-driven synthesis with the M10K
+cache implementation and exports real post-fit worst-path reports for both
+system and SDRAM clocks. Timing constraints and clock frequencies are unchanged.
+
 ## Build
 
 In Quartus Prime Lite 17.0.2 with Cyclone V support:

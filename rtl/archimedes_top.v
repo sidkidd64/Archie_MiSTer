@@ -236,7 +236,7 @@ memc #(.ARM3_MODE(ARM3_MODE)) MEMC(
 	.sirq_n        ( sirq_n       )
 );
 
-vidc #(CLKCPU) VIDC
+vidc #(.CLKCPU(CLKCPU), .ARM3_MODE(ARM3_MODE)) VIDC
 (
 	.clkpix    ( CLKPIX_I  ),
 	.cepix     ( CEPIX_I   ),

@@ -45,7 +45,8 @@ module vidc_dmachannel
 	
 	// device bus
 	input         dev_ak,
-	output  [7:0] dev_data
+	output  [7:0] dev_data,
+	output        dev_valid
 );
 
 parameter FIFO_SIZE = 3;
@@ -68,7 +69,8 @@ vidc_async_fifo #(.ADDR_WIDTH(FIFO_SIZE)) VIDEO_FIFO
 	.rd_clk       ( clkdev       ),
 	.rd_rst       ( rst_dev      ),
 	.rd_en        ( cedev & dev_ak ),
-	.rd_data      ( dev_data     )
+	.rd_data      ( dev_data     ),
+	.rd_valid     ( dev_valid    )
 );
 
 // DMA interface control
