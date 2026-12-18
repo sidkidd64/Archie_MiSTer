@@ -19,12 +19,20 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y iverilog
       - name: Run ARM3 simulations
         run: bash sim/arm3/run.sh
+      - name: Run simulations with Intel Cyclone V RAM model
+        shell: bash
+        run: |
+          docker pull theypsilon/quartus-lite-c5:17.0.2
+          model_dir=$(mktemp -d)
+          model_container=$(docker create --entrypoint /bin/true theypsilon/quartus-lite-c5:17.0.2)
+          trap 'docker rm "$model_container" >/dev/null 2>&1 || true; rm -rf "$model_dir"' EXIT
+          docker cp "$model_container:/opt/intelFPGA_lite/quartus/eda/sim_lib/altera_mf.v" "$model_dir/altera_mf.v"
+          ALTERA_MF_SIM="$model_dir/altera_mf.v" bash sim/arm3/run.sh
       - name: Compile with Quartus Prime Lite 17.0.2
         shell: bash
         run: |
           set -o pipefail
           df -h .
-          docker pull theypsilon/quartus-lite-c5:17.0.2
           # Print a heartbeat even when Quartus itself buffers its stdout.
           (
             while sleep 60; do
@@ -45,6 +53,7 @@ jobs:
           trap 'kill "$monitor" 2>/dev/null || true' EXIT
           timeout 180m docker run --rm --name arm3-quartus -v "$GITHUB_WORKSPACE:/project" -w /project --entrypoint /bin/bash theypsilon/quartus-lite-c5:17.0.2 -c 'set -e; quartus_sh --version; if command -v stdbuf >/dev/null; then exec stdbuf -oL -eL quartus_sh --flow compile Archie_ARM3.qpf; else exec quartus_sh --flow compile Archie_ARM3.qpf; fi' 2>&1 | tee quartus-arm3-build.log
           test -s output_files/Archie_ARM3.rbf
+          cat output_files/Archie_ARM3.map.summary output_files/Archie_ARM3.fit.summary
       - name: Upload experimental RBF
         uses: actions/upload-artifact@v4
         with:
