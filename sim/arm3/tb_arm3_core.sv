@@ -4,9 +4,9 @@
 module tb_arm3_core;
     reg clk=0; always #5 clk=~clk;
     reg reset=1;
-    reg flybk=1, vidrq=0;
-    wire vidak;
-    integer video_words=0;
+    reg flybk=1, vidrq=0, sndrq=0;
+    wire vidak, sndak;
+    integer video_words=0, sound_words=0;
     wire [31:0] adr, cpu_wdata, cpu_rdata, mem_rdata;
     wire [3:0] sel, mem_sel;
     wire cyc, stb, we, ack, err, spvmd, overlay;
@@ -27,7 +27,7 @@ module tb_arm3_core;
         .cpu_dout(cpu_rdata),.cpu_address(adr[25:0]),.cpu_sel(sel),.spvmd(spvmd),
         .mem_addr_o(mem_addr),.mem_stb_o(mem_stb),.mem_cyc_o(mem_cyc),
         .mem_we_o(mem_we),.mem_sel_o(mem_sel),.mem_dat_i(mem_rdata),.mem_ack_i(mem_ack),
-        .mem_cti_o(mem_cti),.flybk(flybk),.sndrq(1'b0),.vidrq(vidrq),.vidak(vidak),.currq(1'b0)
+        .mem_cti_o(mem_cti),.flybk(flybk),.sndrq(sndrq),.sndak(sndak),.vidrq(vidrq),.vidak(vidak),.currq(1'b0)
     );
     reg [31:0] rom[0:255], ram[0:255];
     reg [31:0] mdata=0;
@@ -42,6 +42,14 @@ module tb_arm3_core;
         if(vidak) begin
             video_words <= video_words+1;
             if(video_words==3) vidrq <= 0;
+        end
+        // Both DMA jobs compete with the CPU's cache activity. Sound must
+        // see all eight words in the two bursts, in the correct order.
+        if(sndak) begin
+            if(mem_rdata !== (32'h76543210 + sound_words))
+                $fatal(1,"sound DMA word %0d corrupt: %h",sound_words,mem_rdata);
+            sound_words <= sound_words+1;
+            if(sound_words==3 || sound_words==7) sndrq <= 0;
         end
         if(!reset && cpu.arm3_path.u_fetch.retire_fast &&
            cpu.arm3_path.u_fetch.hit_ready) hit_count <= hit_count+1;
@@ -84,7 +92,7 @@ module tb_arm3_core;
         rom[12]=32'he3a01003; // mov r1,#3
         rom[13]=32'hee021f10; // mcr p15,0,r1,c2,c0,0
         rom[14]=32'hee122f10; // mrc p15,0,r2,c2,c0,0
-        rom[15]=32'he3a03c01; // mov r3,#0x100
+        rom[15]=32'heb00001f; // bl sound_setup (ROM word 48)
         rom[16]=32'he3a04042; // mov r4,#0x42
         rom[17]=32'he5834000; // str r4,[r3]
         rom[18]=32'he5935000; // ldr r5,[r3]
@@ -107,11 +115,35 @@ module tb_arm3_core;
         rom[33]=32'he3a03c01; // mov r3,#0x100
         rom[34]=32'he583c008; // str r12,[r3,#8] : data abort marker
         rom[35]=32'heafffffe; // b .
+        // Configure a physical sound buffer through actual MEMC registers,
+        // not testbench forces. The sound write must not disturb L1 tags.
+        rom[48]=32'he59fb01c; // ldr r11,[pc,#28] -> word 57 Sstart
+        rom[49]=32'he58b0000; // str r0,[r11]
+        rom[50]=32'he59fb018; // -> word 58 SendN
+        rom[51]=32'he58b0000;
+        rom[52]=32'he59fb014; // -> word 59 Sptr
+        rom[53]=32'he58b0000;
+        rom[54]=32'he59fb010; // -> word 60 control, sound DMA enabled
+        rom[55]=32'he58b0000;
+        rom[56]=32'hea000003; // branch to word 61 (skip literals)
+        rom[57]=32'h03680080; // Sstart=0x200
+        rom[58]=32'h036a0084; // SendN=0x210 (two 16-byte bursts)
+        rom[59]=32'h036c0000;
+        rom[60]=32'h036e0800;
+        rom[61]=32'he3a03c01; // displaced mov r3,#0x100
+        rom[62]=32'he1a0f00e; // mov pc,lr (return to word 16)
+        for(i=0;i<8;i=i+1) ram[128+i]=32'h76543210+i;
         repeat(5) @(negedge clk);
         reset=0;
         // A video fetch requests the SDRAM during an actual CPU/cache run.
         wait(cpu.cache_enable===1'b1);
         @(negedge clk); flybk=0; vidrq=1;
+        // Trigger sound while CPU is in the main program.
+        wait(memc_dut.memc_control[11]===1'b1);
+        @(negedge clk); sndrq=1;
+        wait(sound_words==4);
+        repeat(3) @(negedge clk); sndrq=1;
+        wait(sound_words==8);
         wait(ram[65]===32'h41560300);
         wait(ram[66]===32'h0000007d);
         repeat(10) @(posedge clk);
@@ -129,8 +161,8 @@ module tb_arm3_core;
                    cpu.u_execute.u_register_bank.r8,cpu.u_execute.u_register_bank.r10,ram[64]);
         if(hit_count==0 || fill_count==0) $fatal(1,"CPU didn't exercise both cache hits and fills");
         if(video_words!=4) $fatal(1,"DMA burst did not complete exactly four words: %0d",video_words);
-        $display("PASS Amber + ARM3 + MEMC: hits=%0d fill words=%0d SDRAM read words=%0d writes=%0d DMA words=%0d",
-                 hit_count, fill_count,bus_reads,bus_writes,video_words);
+        $display("PASS Amber + ARM3 + MEMC: hits=%0d fill words=%0d SDRAM read words=%0d writes=%0d video DMA words=%0d sound DMA words=%0d",
+                 hit_count, fill_count,bus_reads,bus_writes,video_words,sound_words);
         $finish;
     end
     initial begin

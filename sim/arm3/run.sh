@@ -26,3 +26,6 @@ fi
     rtl/amber/{a23_core,a23_decode,a23_execute,a23_register_bank,a23_multiply,a23_alu,a23_barrel_shift,a23_coprocessor,arm3_fetch}.v \
     rtl/{memc,memc_translator}.v sim/arm3/{cpu_export_stub.v,tb_arm3_core.sv}
 "$vvp" "$work/core"
+"$iv" "${args[@]}" -g2012 -s tb_memc_sound -o "$work/sound" \
+    rtl/{memc,memc_translator}.v sim/arm3/tb_memc_sound.sv
+"$vvp" "$work/sound"

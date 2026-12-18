@@ -216,7 +216,11 @@ module arm3_fetch #(
         end else begin
             case (state)
                 IDLE: begin
-                    if (i_address_valid && i_system_rdy && m_tick &&
+                    // Prepare the external access as soon as the address is ready.
+                    // Retirement is still paced by MCLK (8 MHz); waiting for a
+                    // second M tick before launch halves even sequential read
+                    // throughput and starves CPU-side sound buffer rendering.
+                    if (i_address_valid && i_system_rdy &&
                         (!cacheable_read || (lookup_ready && !q_hit)) &&
                         (!updateable_write || lookup_ready)) begin
                         state <= BUS;
@@ -231,14 +235,17 @@ module arm3_fetch #(
                         fill_index <= {i_address[5:4],victim_way};
                         write_index <= q_index;
                         write_hit <= updateable_write && cache_hit;
-                        // Conservative extra invalidation on physical writes
-                        // and MEMC remap/control writes, even if CP15 c5 omits
-                        // them. Avoid stale aliases in this MEMC implementation.
+                        // Conservative extra invalidation on physical writes,
+                        // CAM remap and the MEMC configuration register. Pointer
+                        // writes (including sound-buffer swaps) do not change
+                        // the address map, so keep cache contents unless CP15
+                        // explicitly marks the region disruptive.
                         disruptive_write <= i_disruptive_area[i_address[25:21]] ||
                             (i_address[31:26] == 0 &&
                             (i_address[25:24] == 2'b10 ||
                              i_address[25:23] == 3'b111 ||
-                             i_address[25:21] == 5'b11011));
+                             (i_address[25:21] == 5'b11011 &&
+                              i_address[19:17] == 3'b111)));
                         if (i_exclusive && !i_write_enable) swap_lock <= 1;
                         else if (!i_write_enable) swap_lock <= 0;
                         if (cacheable_read) begin

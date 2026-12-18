@@ -162,6 +162,27 @@ module tb_arm3_fetch;
         end
         valid=0;
         check(retire_count==25 && fc==25 && reads==old_reads,"25 FCLK cache-hit cycles");
+        // Measure consecutive external cycles (e.g. a mixer copying data to
+        // a DMA buffer) with the ARM3 cache disabled. Use the variable-latency bus slave
+        // to represent a mixture of short and longer transactions.
+        cache_en=0;
+        @(negedge clk); addr=32'h800; addr_next=addr+4; valid=1;
+        retire_count=0;
+        repeat(420) begin
+            @(posedge clk);
+            if(!stall) begin
+                retire_count++;
+                check(read_data===mem[addr[13:2]],"uncached streaming data mismatch");
+                @(negedge clk); addr=addr_next; addr_next=addr+4;
+            end else @(negedge clk);
+        end
+        // Finish the outstanding access before dropping valid.
+        while(stall) @(negedge clk);
+        @(posedge clk); @(negedge clk); valid=0;
+        cache_en=1;
+        $display("UNCACHED_STREAM: %0d words per 420 system cycles",retire_count);
+        check(retire_count>=48,"uncached stream should exceed the old double-M-tick bottleneck");
+        check(retire_count<=80,"uncached stream exceeds the 8 MHz retire ceiling");
         // Write misses never allocate.
         wr(32'h200,32'h98765432,4'hf);
         rd(32'h200,32'h98765432,4);
@@ -219,6 +240,13 @@ module tb_arm3_fetch;
         wr(32'h02000104,32'h33333333,4'hf);
         rd(32'h104,32'h33333333,4);
         wr(32'h03800000,32'h0,4'hf);
+        rd(32'h104,32'h33333333,4);
+        // Sound/video DMA pointer writes are NOT page-map changes.
+        wr(32'h03680000,32'h0,4'hf); // Sstart
+        wr(32'h036a0000,32'h0,4'hf); // SendN
+        wr(32'h036c0000,32'h0,4'hf); // Sptr
+        rd(32'h104,32'h33333333,0);
+        wr(32'h036e0000,32'h0,4'hf); // MEMC control: conservative flush
         rd(32'h104,32'h33333333,4);
         // Aborted fill does not install a tag.
         error_enable=1; error_address=32'h40c;

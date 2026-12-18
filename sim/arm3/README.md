@@ -63,8 +63,25 @@ clock ratios and sustained 25/42 cache-hit throughput, write-through/bytes, SWP,
 abort and reset. The integration test runs original ARMv2a test instructions
 on Amber and the actual MEMC RTL with a simplified SDRAM slave; validates
 CP15 identification/settings, the ROM overlay transition, RAM read/write,
-SWP, cache activity, a four-word video DMA request through MEMC, and a data-abort vector for an unmapped logical address. It does not boot RISC OS or instantiate VIDC,
+SWP, cache activity, video and sound DMA requests through MEMC, and a data-abort vector for an unmapped logical address. It does not boot RISC OS or instantiate VIDC,
 IOC, peripherals or the complete MiSTer system.
+
+### Sound/uncached-access regression (second hardware test)
+
+The MEMC-only sound test issues consecutive register writes, verifies exactly
+one acknowledgement per local command without a dummy SDRAM access, and
+requests a sound-buffer pointer change during an active four-word burst.
+It checks all eight DMA addresses and the buffer-IRQ state. The updated CPU
+integration test also programs MEMC sound registers in real ARM code and
+checks eight returned sound DMA words.
+
+The variable-latency fetch test measures 58 uncached read retirements in 420
+system clocks (previously 36); the 8 MHz retirement ceiling and 25 MHz fast
+cache-hit enable are unchanged. Cache tags survive video/sound pointer writes
+unless CP15 marks them disruptive; physical alias/mapping/configuration writes
+still invalidate. These are simulation results, not measured game performance.
+The VIDC mixer and its sample clock are unchanged in this candidate; hardware
+retest and timing closure remain necessary.
 
 ## Build
 

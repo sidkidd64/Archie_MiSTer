@@ -151,6 +151,41 @@ reg        cache_valid;
 reg [23:4] cache_addr;
 reg        cache_ack;
 
+// Apply a MEMC register write. In ARM3 mode this runs exactly once at the
+// acknowledgement of the local cycle, rather than as a side effect of a
+// dummy SDRAM cache miss. The legacy call remains at its original location.
+task write_memc_register;
+    begin
+        case (cpu_address[19:17])
+            REG_Vinit:  vid_init  <= {cpu_address[16:2], 4'b0000};
+            REG_Vstart: vid_start <= {cpu_address[16:2], 4'b0000};
+            REG_Vend:   vid_end   <= {cpu_address[16:2], 4'b0000};
+            REG_Cinit:  cur_init  <= {cpu_address[16:2], 4'b0000};
+            REG_Sstart: begin
+                $display("Sstart: %x", {cpu_address[16:2], 4'b0000});
+                snd_next_valid <= 1'b1;
+                snd_start <= {cpu_address[16:2], 4'b0000};
+            end
+            REG_SendN: begin
+                $display("SendN: %x", {cpu_address[16:2], 4'b0000});
+                snd_endn <= {cpu_address[16:2], 4'b0000};
+            end
+            REG_Sptr: begin
+                $display("Sound buffer swap");
+                snd_sptr <= snd_start;
+                if (snd_next_valid) begin
+                    snd_endc <= snd_endn;
+                    snd_next_valid <= 1'b0;
+                end
+            end
+            REG_Ctrl: begin
+                $display("MEMC Control Register: %x", cpu_address[13:0]);
+                memc_control <= cpu_address[13:0];
+            end
+        endcase
+    end
+endtask
+
 always @(posedge clkcpu) begin : block
 	reg cache_rcv, cache_test;
 	reg [1:0] cache_cnt;
@@ -214,6 +249,16 @@ always @(posedge clkcpu) begin : block
 
 		// cpu cycle.
 		if (cpu_cyc & cpu_stb) begin
+            if (ARM3_MODE && memw) begin
+                // Register writes are local, not reads of physical RAM at 0.
+                // Wait for an in-flight DMA burst to finish before changing
+                // its pointers; acknowledge only once per STB assertion.
+                if (!dma_in_progress && !cpu_load && !cache_test) begin
+                    cache_test <= 1;
+                    cache_ack <= 1;
+                    rom_overlay <= 1'b0;
+                end
+            end else begin
 			cache_test <= 1;
 			if(cache_valid & (cache_addr == caddr[23:4]) & ~cpu_mem_we) begin
 				// cache hit
@@ -243,53 +288,9 @@ always @(posedge clkcpu) begin : block
 					end
 				end
 				
-				if (memw) begin 
-					
-					// load the registers. 
-					// all the registers are loaded here.
-					case (cpu_address[19:17])
-
-						REG_Vinit:  vid_init  <= {cpu_address[16:2], 4'b0000};
-						REG_Vstart: vid_start <= {cpu_address[16:2], 4'b0000};
-						REG_Vend:   vid_end   <= {cpu_address[16:2], 4'b0000};
-						REG_Cinit:  cur_init  <= {cpu_address[16:2], 4'b0000};
-
-						REG_Sstart: begin 
-							$display("Sstart: %x", {cpu_address[16:2], 4'b0000}); 	
-							snd_next_valid <= 1'b1;
-							snd_start	<= {cpu_address[16:2], 4'b0000}; 
-						end
-						
-						REG_SendN: begin 
-						
-							$display("SendN: %x", {cpu_address[16:2], 4'b0000});
-							snd_endn	<= {cpu_address[16:2], 4'b0000};  
-						
-						end
-						
-						REG_Sptr: begin 
-						
-							$display("Sound buffer swap");
-							snd_sptr 	<= snd_start;
-													
-							if (snd_next_valid == 1'b1) begin
-								snd_endc	<= snd_endn;
-								snd_next_valid 	<= 1'b0;
-							end
-						
-						end
-						
-						REG_Ctrl: begin 
-							
-							$display("MEMC Control Register: %x", cpu_address[13:0]);
-							memc_control <= cpu_address[13:0];
-						
-						end
-						
-					endcase
-				
-				end
+				if (!ARM3_MODE && memw) write_memc_register;
 			end
+            end
 		
 		end else begin 
 		
@@ -321,7 +322,8 @@ always @(posedge clkcpu) begin : block
 				vid_load <= 1'b1;
 			end else if (currq & ~flybk & ~dma_in_progress & ~cpu_load) begin
 				cur_load <= 1'b1;
-			end else if (sndrq  & ~dma_in_progress & ~cpu_load) begin
+			end else if (sndrq & ~dma_in_progress & ~cpu_load &
+                         (!ARM3_MODE || memc_control[11])) begin
 				
 				snd_load <= 1'b1;
 			
@@ -379,6 +381,12 @@ always @(posedge clkcpu) begin : block
             
 		end 
 			
+        // A newly accepted local register command takes precedence over
+        // pointer wrap/reload logic. No active DMA can be interrupted.
+        if (ARM3_MODE && cpu_cyc && cpu_stb && memw &&
+            !dma_in_progress && !cpu_load && !cache_test)
+            write_memc_register;
+
 	end 
 
 end
