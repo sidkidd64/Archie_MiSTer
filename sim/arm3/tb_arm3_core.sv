@@ -1,8 +1,9 @@
 `timescale 1ns/1ps
-// Real Amber + new fetch path + real Archie MEMC; SDRAM is a simplified
-// word/burst slave. No ROM image or proprietary OS content is needed.
-module tb_arm3_core;
-    reg clk=0; always #5 clk=~clk;
+// Real Amber + ARM3 fetch + Archie MEMC. Run against either a simplified
+// burst slave or the real SDRAM controller and small pin-level SDRAM model.
+// No ROM image or proprietary OS content is needed.
+module tb_arm3_core #(parameter REAL_SDRAM=0);
+    reg clk=0; always #(REAL_SDRAM ? 12 : 5) clk=~clk;
     reg reset=1;
     reg flybk=1, vidrq=0, sndrq=0;
     wire vidak, sndak;
@@ -13,7 +14,8 @@ module tb_arm3_core;
     wire [23:2] mem_addr;
     wire mem_cyc, mem_stb, mem_we;
     wire [2:0] mem_cti;
-    reg mem_ack=0;
+    wire mem_ack;
+    reg simple_ack=0;
     a23_core #(.ARM3_MODE(1)) cpu (
         .i_clk(clk),.i_reset(reset),.i_irq(1'b0),.i_firq(1'b0),
         .i_rom_overlay(overlay),.i_system_rdy(!reset),
@@ -31,7 +33,48 @@ module tb_arm3_core;
     );
     reg [31:0] rom[0:255], ram[0:255];
     reg [31:0] mdata=0;
-    assign mem_rdata=mdata;
+    wire ram_ready;
+    wire [31:0] result64, result65, result66;
+    generate if(REAL_SDRAM) begin: physical_backend
+        reg sd_clk=0; always #4 sd_clk=~sd_clk;
+        reg sd_rst=1;
+        wire [15:0] dq;
+        wire [12:0] sa;
+        wire [1:0] ba,dqm;
+        wire cs,ras,cas,wen;
+        sdram #(.ARM3_MODE(1)) ctrl(
+            .sd_clk(sd_clk),.sd_rst(sd_rst),.sd_dq(dq),.sd_addr(sa),
+            .sd_ba(ba),.sd_dqm(dqm),.sd_cs_n(cs),.sd_ras_n(ras),
+            .sd_cas_n(cas),.sd_we_n(wen),.sd_ready(ram_ready),
+            .wb_clk(clk),.wb_stb(mem_stb),.wb_cyc(mem_cyc),.wb_we(mem_we),
+            .wb_adr(mem_addr),.wb_sel(mem_sel),.wb_cti(mem_cti),
+            .wb_dat_i(cpu_wdata),.wb_dat_o(mem_rdata),.wb_ack(mem_ack)
+        );
+        arm3_sdram_model chip(.sd_clk(sd_clk),.dq(dq),.sa(sa),.ba(ba),
+            .dqm(dqm),.cs(cs),.ras(ras),.cas(cas),.wen(wen));
+        integer m;
+        initial begin
+            // ROM and RAM test vectors are prepared at time zero. Bank 1
+            // models the MEMC high ROM window, bank 0 models logical RAM.
+            #1;
+            for(m=0;m<256;m=m+1) begin
+                {chip.mem[8192+2*m+1],chip.mem[8192+2*m]}=rom[m];
+                {chip.mem[2*m+1],chip.mem[2*m]}=ram[m];
+            end
+            repeat(5) @(negedge sd_clk);
+            sd_rst=0;
+        end
+        assign result64={chip.mem[129],chip.mem[128]};
+        assign result65={chip.mem[131],chip.mem[130]};
+        assign result66={chip.mem[133],chip.mem[132]};
+    end else begin: simplified_backend
+        assign mem_rdata=mdata;
+        assign mem_ack=simple_ack;
+        assign ram_ready=1;
+        assign result64=ram[64];
+        assign result65=ram[65];
+        assign result66=ram[66];
+    end endgenerate
     reg active=0, finished=0;
     reg [23:2] burst_addr;
     reg [1:0] word_no;
@@ -54,13 +97,17 @@ module tb_arm3_core;
         if(!reset && cpu.arm3_path.u_fetch.retire_fast &&
            cpu.arm3_path.u_fetch.hit_ready) hit_count <= hit_count+1;
         if(!reset && cpu.arm3_path.u_fetch.fill_write) fill_count <= fill_count+1;
-        mem_ack<=0;
+        if (REAL_SDRAM) begin
+            if (mem_ack && mem_we) bus_writes<=bus_writes+1;
+            if (mem_ack && !mem_we) bus_reads<=bus_reads+1;
+        end else begin
+        simple_ack<=0;
         if(reset || !mem_cyc || !mem_stb) begin
             active<=0; finished<=0;
         end else if(!active) begin
             active<=1; word_no<=0; burst_addr<=mem_addr; burst_we<=mem_we;
         end else if(!finished) begin
-            mem_ack<=1;
+            simple_ack<=1;
             if(burst_we) begin
                 if(burst_addr[23:21] == 3'b010) $fatal(1,"unexpected ROM write");
                 for(b=0;b<4;b=b+1)
@@ -75,6 +122,7 @@ module tb_arm3_core;
                 word_no<=word_no+1'b1;
                 if(word_no==3) finished<=1;
             end
+        end
         end
     end
 
@@ -134,7 +182,8 @@ module tb_arm3_core;
         rom[62]=32'he1a0f00e; // mov pc,lr (return to word 16)
         for(i=0;i<8;i=i+1) ram[128+i]=32'h76543210+i;
         repeat(5) @(negedge clk);
-        reset=0;
+        wait(ram_ready===1'b1);
+        @(negedge clk); reset=0;
         // A video fetch requests the SDRAM during an actual CPU/cache run.
         wait(cpu.cache_enable===1'b1);
         @(negedge clk); flybk=0; vidrq=1;
@@ -144,8 +193,8 @@ module tb_arm3_core;
         wait(sound_words==4);
         repeat(3) @(negedge clk); sndrq=1;
         wait(sound_words==8);
-        wait(ram[65]===32'h41560300);
-        wait(ram[66]===32'h0000007d);
+        wait(result65===32'h41560300);
+        wait(result66===32'h0000007d);
         repeat(10) @(posedge clk);
         if(overlay) $fatal(1,"ROM overlay did not turn off");
         if(cpu.u_execute.u_register_bank.r2 !== 3 ||
@@ -154,15 +203,15 @@ module tb_arm3_core;
            cpu.u_execute.u_register_bank.r7 !== 32'h43 ||
            cpu.u_execute.u_register_bank.r8 !== 32'h44 ||
            cpu.u_execute.u_register_bank.r10 !== 32'h44 ||
-           ram[64] !== 32'h44)
+           result64 !== 32'h44)
             $fatal(1,"wrong ARM program results: r2=%h r5=%h r6=%h r7=%h r8=%h r10=%h ram=%h",
                    cpu.u_execute.u_register_bank.r2,cpu.u_execute.u_register_bank.r5,
                    cpu.u_execute.u_register_bank.r6,cpu.u_execute.u_register_bank.r7,
-                   cpu.u_execute.u_register_bank.r8,cpu.u_execute.u_register_bank.r10,ram[64]);
+                   cpu.u_execute.u_register_bank.r8,cpu.u_execute.u_register_bank.r10,result64);
         if(hit_count==0 || fill_count==0) $fatal(1,"CPU didn't exercise both cache hits and fills");
         if(video_words!=4) $fatal(1,"DMA burst did not complete exactly four words: %0d",video_words);
-        $display("PASS Amber + ARM3 + MEMC: hits=%0d fill words=%0d SDRAM read words=%0d writes=%0d video DMA words=%0d sound DMA words=%0d",
-                 hit_count, fill_count,bus_reads,bus_writes,video_words,sound_words);
+        $display("PASS Amber + ARM3 + MEMC (real SDRAM=%0d): hits=%0d fill words=%0d SDRAM read words=%0d writes=%0d video DMA words=%0d sound DMA words=%0d",
+                 REAL_SDRAM, hit_count, fill_count,bus_reads,bus_writes,video_words,sound_words);
         $finish;
     end
     initial begin

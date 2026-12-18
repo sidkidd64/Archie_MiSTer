@@ -511,7 +511,7 @@ wire  [3:0]	ram_sel;
 wire [25:2] ram_address;
 wire        ram_ready;
 
-sdram SDRAM
+sdram #(.ARM3_MODE(ARM3_MODE)) SDRAM
 (
 	// wishbone interface
 	.wb_clk		(clk_sys		 ),

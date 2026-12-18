@@ -25,13 +25,13 @@
 	SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
 */
 
-module sdram
+module sdram #(parameter ARM3_MODE = 0)
 (
 	// interface to the MT48LC16M16 chip
-	input            sd_clk,	  // sdram is accessed at 128MHz
+	input            sd_clk,	  // SDRAM clock (126 MHz in Archie)
 	input            sd_rst,	  // reset the sdram controller.
 	output           sd_cke,	  // clock enable.
-	inout  reg[15:0] sd_dq,		  // 16 bit bidirectional data bus
+	inout     [15:0] sd_dq,		  // 16 bit bidirectional data bus
 	output reg[12:0] sd_addr,	  // 13 bit multiplexed address bus
 	output    [1:0]  sd_dqm,	  // two byte masks
 	output reg[1:0]  sd_ba,		  // two banks
@@ -39,12 +39,12 @@ module sdram
 	output           sd_we_n,	  // write enable
 	output           sd_ras_n,	  // row address select
 	output           sd_cas_n,	  // columns address select
-	output reg       sd_ready,	  // sd ready.
+	output           sd_ready,	  // sd ready.
 	output           sd_clk_out,
 
 	// cpu/chipset interface
 
-	input            wb_clk,     // 32MHz chipset clock to which sdram state machine is synchonized	
+	input            wb_clk,     // 42 MHz chipset clock
 	input     [31:0] wb_dat_i,	// data input from chipset/cpu
 	output reg[31:0] wb_dat_o = 0,	// data output to chipset/cpu
 	output reg       wb_ack = 0, 
@@ -77,9 +77,25 @@ localparam CMD_LOAD_MODE       = 4'b0000;
 localparam MODE = { 3'b000, NO_WRITE_BURST, OP_MODE, CAS_LATENCY, ACCESS_TYPE, BURST_LENGTH}; 
 
 reg  [8:0] reset = 0;
+reg        sd_ready_mem = 0;
+
+// The ready flag is generated at 126 MHz. In the ARM3 build it must
+// never feed the 42 MHz chipset reset/pagetable/cache logic directly.
+// Preserve the original output for the legacy project.
+generate if (ARM3_MODE) begin: ready_cdc
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+    reg [1:0] sync = 2'b00;
+    always @(posedge wb_clk) sync <= {sync[0], sd_ready_mem};
+    assign sd_ready = sync[1];
+end else begin: ready_legacy
+    assign sd_ready = sd_ready_mem;
+end endgenerate
 reg [15:0] sd_dat[8]; // data output to chipset/cpu
 
 reg        sd_done = 1'b0;
+reg [15:0] sd_dq_out;
+reg        sd_dq_oe = 0;
+assign sd_dq = sd_dq_oe ? sd_dq_out : 16'bz;
 reg  [3:0] sd_cmd;   // current command sent to sd ram
 
 reg  [9:0] sd_refresh = 10'd0;
@@ -89,6 +105,8 @@ wire       sd_reading = wb_stb & wb_cyc & ~wb_we;
 wire       sd_writing = wb_stb & wb_cyc & wb_we;
 
 localparam CYCLE_IDLE       = 4'd0;
+// ARM3: snapshot a pending Wishbone request before driving SDRAM pins.
+localparam CYCLE_PREP       = 4'd15;
 localparam CYCLE_RAS_START  = CYCLE_IDLE;
 localparam CYCLE_RFSH_START = CYCLE_RAS_START; 
 localparam CYCLE_CAS0 		 = CYCLE_RAS_START  + RASCAS_DELAY;
@@ -108,29 +126,71 @@ localparam CYCLE_RFSH_END   = CYCLE_RFSH_START + RFC_DELAY;
 localparam RAM_CLK          = 126000000;
 localparam REFRESH_PERIOD   = (RAM_CLK / (16 * 8192));
 
-always @(posedge sd_clk) begin 
-	reg        sd_reqD, sd_reqD2;
-	reg        sd_newreq;
-	reg  [3:0] sd_cycle = CYCLE_IDLE;
-	reg  [2:0] word;
-	reg [15:0] sd_dq_reg;
+// Capture the whole request in the memory clock domain. The Wishbone
+// master holds it stable until ACK. In ARM3 mode only the snapshot can
+// drive ACT/CAS or decide how an in-flight command terminates.
+reg [23:2] txn_adr;
+reg [31:0] txn_data;
+reg [3:0] txn_sel;
+reg txn_write;
 
-	sd_dq <= 16'bZZZZZZZZZZZZZZZZ;
+// ARM3 request mailbox. Payload is registered in the chipset domain and
+// held until the memory controller has finished. The toggle is synchronized
+// before capturing the payload, so ACT and CAS cannot see a changing
+// translated CPU address or the next ROM-loader word.
+reg [23:2] request_adr;
+reg [31:0] request_data;
+reg [3:0] request_sel;
+reg request_write, request_burst;
+reg request_toggle = 0;
+(* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+reg [1:0] request_sync = 0;
+reg request_seen = 0;
+always @(posedge sd_clk) begin
+    if (sd_rst) request_sync <= 0;
+    else request_sync <= {request_sync[0], request_toggle};
+end
+wire [23:2] active_adr = ARM3_MODE ? txn_adr : wb_adr;
+wire [31:0] active_data = ARM3_MODE ? txn_data : wb_dat_i;
+wire [3:0] active_sel = ARM3_MODE ? txn_sel : wb_sel;
+wire active_read = ARM3_MODE ? !txn_write : sd_reading;
+wire active_write = ARM3_MODE ? txn_write : sd_writing;
+
+reg        sd_reqD = 0;
+reg        sd_newreq = 0;
+reg  [3:0] sd_cycle = CYCLE_IDLE;
+reg  [2:0] word;
+reg [15:0] sd_dq_reg;
+
+always @(posedge sd_clk) begin
+
+	sd_dq_oe <= 0;
 	sd_cmd <= CMD_NOP;
 	
 	sd_dq_reg <= sd_dq;
 	
-	sd_reqD <= sd_req;
-	if(~sd_reqD & sd_req) sd_newreq <= 1;
+	if (!ARM3_MODE) begin
+        sd_reqD <= sd_req;
+        if(~sd_reqD & sd_req) sd_newreq <= 1;
+    end
 
 	// count while the cycle is active
 	if(sd_cycle != CYCLE_IDLE) sd_cycle <= sd_cycle + 3'd1;
 	sd_refresh <= sd_refresh + 9'd1;
 
-	if (sd_rst) reset <= 0;
+	if (sd_rst) begin
+        reset <= 0;
+        if (ARM3_MODE) begin
+            sd_ready_mem <= 0;
+            sd_reqD <= 0;
+            sd_newreq <= 0;
+            sd_done <= 0;
+            request_seen <= 0;
+        end
+    end
 	else begin
 		if (~&reset) begin
-			sd_ready <= 0;
+			sd_ready_mem <= 0;
 			sd_ba    <= 0;
 			word     <= 0;
 			sd_cycle <= CYCLE_IDLE;
@@ -150,7 +210,7 @@ always @(posedge sd_clk) begin
 			end
 		end
 		else begin
-			sd_ready <= 1;
+			sd_ready_mem <= 1;
 
 			if(word) begin
 				word <= word + 1'd1;
@@ -176,48 +236,66 @@ always @(posedge sd_clk) begin
 						sd_cmd	      <= CMD_AUTO_REFRESH;
 						sd_cycle       <= sd_cycle + 3'd1;
 					end
-					else if(sd_newreq) begin
-						sd_cmd 	      <= CMD_ACTIVE;
-						sd_addr	      <= wb_adr[21:10];
-						sd_ba 	      <= wb_adr[23:22];
-						sd_cycle       <= sd_cycle + 3'd1;
+					else if(ARM3_MODE ? (request_sync[1] != request_seen) : sd_newreq) begin
+                        if (ARM3_MODE) begin
+                            txn_adr   <= request_adr;
+                            txn_data  <= request_data;
+                            txn_sel   <= request_sel;
+                            txn_write <= request_write;
+                            request_seen <= request_sync[1];
+                            sd_cycle  <= CYCLE_PREP;
+                        end else begin
+                            sd_cmd   <= CMD_ACTIVE;
+                            sd_addr  <= wb_adr[21:10];
+                            sd_ba    <= wb_adr[23:22];
+                            sd_cycle <= sd_cycle + 3'd1;
+                        end
 					end
 				end
+
+                CYCLE_PREP: if (ARM3_MODE) begin
+                    sd_cmd   <= CMD_ACTIVE;
+                    sd_addr  <= active_adr[21:10];
+                    sd_ba    <= active_adr[23:22];
+                    sd_cycle <= CYCLE_RAS_START + 4'd1;
+                end
 
 				// this is the first CAS cycle
 				CYCLE_CAS0: begin 
 					// always, always read on a 32bit boundary and completely ignore the lsb of wb_adr.
-					sd_addr           <= { 4'b0000, wb_adr[9:2], 1'b0 };  // no auto precharge
+					sd_addr           <= { 4'b0000, active_adr[9:2], 1'b0 };  // no auto precharge
 
-					if (sd_reading) begin 
+					if (active_read) begin
 						sd_cmd         <= CMD_READ;
 						sd_addr[10]	   <= 1;        // auto precharge
-					end else if (sd_writing) begin 
+					end else if (active_write) begin
 						sd_cmd         <= CMD_WRITE;
-						sd_addr[12:11] <= ~wb_sel[1:0];
-						sd_dq	         <= wb_dat_i[15:0];
+						sd_addr[12:11] <= ~active_sel[1:0];
+						sd_dq_out      <= active_data[15:0];
+						sd_dq_oe       <= 1;
 					end
 				end
 
 				CYCLE_CAS1: begin 
 					// now we access the second part of the 32 bit location.
-					if (sd_writing) begin 
+					if (active_write) begin
 						sd_addr[10]    <= 1;        // auto precharge
 						sd_addr[0]     <= 1;
 						sd_cmd         <= CMD_WRITE;
-						sd_addr[12:11] <= ~wb_sel[3:2];
+						sd_addr[12:11] <= ~active_sel[3:2];
 						sd_done        <= ~sd_done;
 						sd_newreq      <= 0;
-						sd_dq          <= wb_dat_i[31:16];
+						sd_dq_out       <= active_data[31:16];
+						sd_dq_oe        <= 1;
 					end
 				end
 
 				CYCLE_READ0: begin 
-					if (sd_reading) begin 
+					if (active_read) begin
 						sd_dat[0]      <= sd_dq_reg;
 						word           <= 1;
 					end else begin
-						if (sd_writing) sd_cycle <= CYCLE_IDLE;
+						if (active_write) sd_cycle <= CYCLE_IDLE;
 					end 
 				end
 				CYCLE_READ1: begin 
@@ -234,6 +312,65 @@ always @(posedge sd_clk) begin
 	end
 end
 
+// The ARM3 path acknowledges each write exactly once (even with CTI=010,
+// as used by MEMC), and delivers exactly four ACKs for a BL8 read. A new
+// request can only launch after the master has sampled the final ACK.
+// This also isolates the 42 MHz translator from the fast SDRAM FSM.
+generate if (ARM3_MODE) begin: wb_mailbox
+    localparam WB_IDLE=2'd0, WB_WAIT=2'd1, WB_BURST=2'd2, WB_FINISH=2'd3;
+    reg [1:0] state = WB_IDLE;
+    reg [1:0] word = 0;
+    reg aborted = 0;
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+    reg [1:0] done_sync = 0;
+    reg done_seen = 0;
+    always @(posedge wb_clk) begin
+        done_sync <= {done_sync[0], sd_done};
+        wb_ack <= 0;
+        if (!sd_ready) begin
+            state <= WB_IDLE;
+            request_toggle <= 0;
+            done_seen <= done_sync[1];
+            aborted <= 0;
+            word <= 0;
+        end else begin
+            case (state)
+                WB_IDLE: if (wb_stb && wb_cyc) begin
+                    request_adr <= wb_adr;
+                    request_data <= wb_dat_i;
+                    request_sel <= wb_sel;
+                    request_write <= wb_we;
+                    request_burst <= !wb_we && !wb_cti[2] && (wb_cti[1] ^ wb_cti[0]);
+                    request_toggle <= ~request_toggle;
+                    aborted <= 0;
+                    state <= WB_WAIT;
+                end
+                WB_WAIT: begin
+                    if (!wb_stb || !wb_cyc) aborted <= 1;
+                    if (done_sync[1] != done_seen) begin
+                        done_seen <= done_sync[1];
+                        if (aborted || !wb_stb || !wb_cyc) state <= WB_IDLE;
+                        else begin
+                            wb_dat_o <= {sd_dat[1], sd_dat[0]};
+                            wb_ack <= 1;
+                            word <= 1;
+                            state <= request_burst ? WB_BURST : WB_FINISH;
+                        end
+                    end
+                end
+                WB_BURST: begin
+                    if (wb_stb && wb_cyc) begin
+                        wb_dat_o <= {sd_dat[{word,1'b1}], sd_dat[{word,1'b0}]};
+                        wb_ack <= 1;
+                        word <= word + 1'b1;
+                        if (&word) state <= WB_FINISH;
+                    end else state <= WB_IDLE;
+                end
+                WB_FINISH: state <= WB_IDLE;
+            endcase
+        end
+    end
+end else begin: wb_legacy
 always @(posedge wb_clk) begin 
 	reg sd_doneD;
 	reg [1:0] word;
@@ -259,6 +396,8 @@ always @(posedge wb_clk) begin
 		word <= 0;
 	end
 end
+
+end endgenerate
 
 // drive control signals according to current command
 assign sd_cke   = 1;

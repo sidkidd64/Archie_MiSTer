@@ -103,6 +103,38 @@ The third build also retries Quartus timing-driven synthesis with the M10K
 cache implementation and exports real post-fit worst-path reports for both
 system and SDRAM clocks. Timing constraints and clock frequencies are unchanged.
 
+### SDRAM clock-domain isolation (fourth hardware test)
+
+TEST3 TimeQuest reported the same root for the worst system/setup (-4.542 ns)
+and memory/setup (-4.413 ns) paths: the raw 126 MHz SDRAM ready signal
+propagated through the 42 MHz CPU/MEMC logic and back to SDRAM I/O.
+TEST4 synchronizes ready into the chipset clock domain. The ARM3-only
+request mailbox holds a registered address, data and byte mask until a
+synchronized completion toggle is observed; the fast FSM snapshots the
+payload before ACT and retains the command type through the entire cycle.
+A write has one ACK regardless of MEMC's CTI=010; BL8 reads retain one
+or four 32-bit ACKs according to CTI, including wrap within the 16-byte line.
+The new bridge finishes outstanding commands even if the request is
+withdrawn, but does not acknowledge an abandoned request. The legacy
+ARM2 build still selects the original bus protocol. The shared DQ output
+is expressed as explicit data and output enable rather than a procedural
+inout register, for portable simulation and synthesis.
+
+The regression runs all 16 byte masks with consecutive writes, all four
+starting words of a wrapped read burst, single reads, refresh, canceled
+reads and PLL restart at three relative clock phases. The ARM program is also run through the actual SDRAM controller
+plus a small pin-level SDRAM model rather than only the simplified slave;
+it checks the original CPU results, SWP, data abort, cache hits/fills,
+and all eight sound DMA and four video DMA words. Both portable and
+Intel M10K-model suites pass; standalone Quartus 17.0.2 analysis and
+synthesis of the new controller passed. The SDRAM model does not model
+electrical margins, retention or board-specific paths.
+
+The safe request/response handshake adds latency to external memory
+accesses. The 25/8 MHz enables, VIDC sound logic and clock constraints
+are unchanged. Actual timing closure and speed still need the complete
+MiSTer fitter/STA build and hardware benchmarks.
+
 ## Build
 
 In Quartus Prime Lite 17.0.2 with Cyclone V support:

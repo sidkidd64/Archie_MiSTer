@@ -32,3 +32,12 @@ fi
 "$iv" "${args[@]}" -g2012 -s tb_vidc_sound -o "$work/vidc_sound" \
     rtl/vidc/{vidc_audio,vidc_dmachannel,vidc_async_fifo}.v sim/arm3/tb_vidc_sound.sv
 "$vvp" "$work/vidc_sound"
+"$iv" "${args[@]}" -g2012 -s tb_arm3_sdram -o "$work/sdram" \
+    rtl/sdram.v sim/arm3/{sdram_model.sv,tb_arm3_sdram.sv}
+"$vvp" "$work/sdram"
+"$vvp" "$work/sdram" +WB_PHASE=2
+"$vvp" "$work/sdram" +WB_PHASE=4
+"$iv" "${args[@]}" -g2012 -Irtl/amber -s tb_arm3_core -Ptb_arm3_core.REAL_SDRAM=1 -o "$work/core_sdram" \
+    rtl/amber/{a23_core,a23_decode,a23_execute,a23_register_bank,a23_multiply,a23_alu,a23_barrel_shift,a23_coprocessor,arm3_fetch}.v \
+    rtl/{memc,memc_translator,sdram}.v sim/arm3/{cpu_export_stub.v,sdram_model.sv,tb_arm3_core.sv}
+"$vvp" "$work/core_sdram"

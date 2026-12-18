@@ -28,6 +28,17 @@ if {[get_collection_size $mem_clock] > 0} {
 } else {
     puts "WARNING: SDRAM PLL clock not found; inspect arm3-clocks.rpt."
 }
+# Separate intra-domain paths from related-clock transfers. Once the ready
+# crossing is isolated these reports identify the next genuine bottleneck.
+if {[get_collection_size $sys_clock] > 0 && [get_collection_size $mem_clock] > 0} {
+    foreach {from_name from_clk to_name to_clk} [list \
+        sys $sys_clock sys $sys_clock mem $mem_clock mem $mem_clock \
+        sys $sys_clock mem $mem_clock mem $mem_clock sys $sys_clock] {
+        report_timing -setup -from_clock $from_clk -to_clock $to_clk \
+            -npaths 15 -nworst 1 -detail path_only \
+            -file output_files/arm3-${from_name}-to-${to_name}-setup.rpt
+    }
+}
 report_timing -hold -npaths 20 -nworst 1 -detail path_only \
     -file output_files/arm3-worst-hold.rpt
 delete_timing_netlist
