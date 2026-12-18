@@ -1,12 +1,17 @@
 name: Build experimental Archie ARM3
 on:
   workflow_dispatch:
+    inputs:
+      timing_driven_synthesis:
+        description: 'Timing-driven synthesis (disable only if the compiler stalls)'
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
   arm3:
     runs-on: ubuntu-24.04
-    timeout-minutes: 195
+    timeout-minutes: 205
     steps:
       - name: Checkout ARM3 development branch
         uses: actions/checkout@v4
@@ -15,6 +20,16 @@ jobs:
           persist-credentials: false
       - name: Record source revision
         run: git rev-parse HEAD | tee arm3-build-revision.txt
+      - name: Select timing synthesis mode
+        env:
+          TIMING_DRIVEN: ${{ inputs.timing_driven_synthesis }}
+        shell: bash
+        run: |
+          echo "timing_driven_synthesis=$TIMING_DRIVEN" | tee arm3-build-config.txt
+          if [[ "$TIMING_DRIVEN" == "false" ]]; then
+            sed -i 's/^set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS ON$/set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS OFF/' Archie_ARM3.qsf
+          fi
+          grep '^set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS' Archie_ARM3.qsf | tee -a arm3-build-config.txt
       - name: Install Icarus Verilog
         run: sudo apt-get update && sudo apt-get install -y iverilog
       - name: Run ARM3 simulations
@@ -54,6 +69,12 @@ jobs:
           timeout 180m docker run --rm --name arm3-quartus -v "$GITHUB_WORKSPACE:/project" -w /project --entrypoint /bin/bash theypsilon/quartus-lite-c5:17.0.2 -c 'set -e; quartus_sh --version; if command -v stdbuf >/dev/null; then exec stdbuf -oL -eL quartus_sh --flow compile Archie_ARM3.qpf; else exec quartus_sh --flow compile Archie_ARM3.qpf; fi' 2>&1 | tee quartus-arm3-build.log
           test -s output_files/Archie_ARM3.rbf
           cat output_files/Archie_ARM3.map.summary output_files/Archie_ARM3.fit.summary
+      - name: Export detailed post-fit timing paths
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 10m docker run --rm -v "$GITHUB_WORKSPACE:/project" -w /project --entrypoint /bin/bash theypsilon/quartus-lite-c5:17.0.2 -c 'quartus_sta -t scripts/arm3-timing-detail.tcl' 2>&1 | tee arm3-timing-detail.log
       - name: Upload experimental RBF
         uses: actions/upload-artifact@v4
         with:
@@ -68,6 +89,8 @@ jobs:
           name: Quartus-reports
           path: |
             arm3-build-revision.txt
+            arm3-build-config.txt
+            arm3-timing-detail.log
             quartus-arm3-build.log
             quartus-heartbeat.log
             db/Archie_ARM3.map.qmsg
