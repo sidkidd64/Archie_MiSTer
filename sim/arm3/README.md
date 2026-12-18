@@ -49,6 +49,15 @@ Use the separate `Archie_ARM3.qpf` for the experiment.
 ## Simulate
 
 `bash sim/arm3/run.sh` (Icarus Verilog).
+The data RAM explicitly instantiates Cyclone V M10K `altsyncram`: the prior
+inferred array used 32,768 data flip-flops and failed routing. The standalone
+Quartus 17.0.2 RAM synthesis now reports 32,768 block-memory bits and zero
+logic registers. All 1024 words and 16 byte-enable masks are tested.
+To test the actual Intel model rather than the portable behavioral model, set
+`ALTERA_MF_SIM=/path/to/quartus/eda/sim_lib/altera_mf.v` before running the script.
+The two implementations have the same synchronous read latency and discard
+read responses on cache writes, when mixed-port read data is unspecified.
+
 The standalone fetch test checks fills, cache hits, full set associativity,
 clock ratios and sustained 25/42 cache-hit throughput, write-through/bytes, SWP, CP15 masks, flushes, cache disable,
 abort and reset. The integration test runs original ARMv2a test instructions

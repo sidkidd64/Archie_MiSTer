@@ -9,6 +9,16 @@ vvp=${VVP:-vvp}
 # IVL_BASE supports a locally extracted (not system-installed) Icarus package.
 args=()
 if [[ -n ${IVL_BASE:-} ]]; then args+=(-B "$IVL_BASE"); fi
+# Test the real Cyclone V RAM model when the Quartus simulation library is available.
+# Otherwise use the portable cycle-matched model (no Quartus installation required).
+if [[ -n ${ALTERA_MF_SIM:-} ]]; then
+    args+=("$ALTERA_MF_SIM")
+else
+    args+=(-DARM3_PORTABLE_SIM)
+fi
+"$iv" "${args[@]}" -g2012 -s tb_arm3_data_ram -o "$work/ram" \
+    rtl/amber/arm3_fetch.v sim/arm3/tb_arm3_data_ram.sv
+"$vvp" "$work/ram"
 "$iv" "${args[@]}" -g2012 -s tb_arm3_fetch -o "$work/fetch" \
     rtl/amber/arm3_fetch.v sim/arm3/tb_arm3_fetch.sv
 "$vvp" "$work/fetch"

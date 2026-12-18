@@ -84,7 +84,6 @@ module arm3_fetch #(
     reg [255:0] valid;
     reg [19:0] tag [0:255];  // VA[25:6]
     reg        tag_scope [0:255];
-    reg [31:0] data_ram [0:1023]; // 4 KiB, synchronous read, byte write enable
 
     // Prefetch the next address whenever the Amber pipeline advances.
     // A mode change or incorrect prediction causes a new lookup, not a hit.
@@ -109,7 +108,7 @@ module arm3_fetch #(
     end
     wire [7:0] lookup_index = {lookup_set, hit_way};
     wire [9:0] read_index = {lookup_index, lookup_address[3:2]};
-    reg [31:0] q_data;
+    wire [31:0] q_data;
     reg [29:0] q_address;
     reg q_scope, q_valid, q_hit;
     reg [7:0] q_index;
@@ -158,15 +157,17 @@ module arm3_fetch #(
                      (state == BUS && (i_wb_ack || i_wb_err) &&
                       bus_write && disruptive_write);
 
-    // All reads use one synchronous data port. Writes are byte-enable
-    // write-through updates or complete words of a cache-line fill.
-    integer b;
+    // Use a dedicated Cyclone V memory primitive. Quartus 17 implemented
+    // the previous inferred byte-enabled array in ~32K flip-flops instead
+    // of M10K blocks, making the full core unroutable on the DE10-Nano.
+    // Mixed-port read during write is don't-care: q_valid is false during
+    // every write, so Amber cannot consume the affected RAM output.
+    arm3_data_ram cache_data_ram (
+        .clk(i_clk), .raddr(read_index), .q(q_data),
+        .waddr(data_waddr), .d(data_wdata),
+        .we(data_we && !i_reset), .byte_en(data_wsel)
+    );
     always @(posedge i_clk) begin
-        q_data <= data_ram[read_index];
-        if (data_we && !i_reset)
-            for (b=0; b<4; b=b+1)
-                if (data_wsel[b])
-                    data_ram[data_waddr][8*b +: 8] <= data_wdata[8*b +: 8];
         q_address <= lookup_address[31:2];
         q_scope <= scope_bit;
         q_index <= lookup_index;
@@ -281,4 +282,59 @@ module arm3_fetch #(
             if (flush_all) valid <= 0;
         end
     end
+endmodule
+
+// 1024 x 32-bit simple dual-port RAM (4 KiB), one-cycle synchronous read.
+// Hardware always instantiates the vendor block explicitly. The optional
+// portable model is used only by the standalone Icarus test suite.
+module arm3_data_ram (
+    input clk,
+    input [9:0] raddr,
+    output [31:0] q,
+    input [9:0] waddr,
+    input [31:0] d,
+    input we,
+    input [3:0] byte_en
+);
+`ifdef ARM3_PORTABLE_SIM
+    reg [31:0] data_ram [0:1023];
+    reg [31:0] q_sim;
+    integer b;
+    always @(posedge clk) begin
+        q_sim <= data_ram[raddr];
+        if (we)
+            for (b=0; b<4; b=b+1)
+                if (byte_en[b]) data_ram[waddr][8*b +: 8] <= d[8*b +: 8];
+    end
+    assign q = q_sim;
+`else
+    // Isolate tristate defaults in the vendor simulation model from the
+    // clock/control outputs of testbenches using Icarus Verilog.
+    wire ram_clk = clk;
+    wire ram_we = we;
+    wire [3:0] ram_byte_en = byte_en;
+    altsyncram #(
+        .operation_mode("DUAL_PORT"),
+        .intended_device_family("Cyclone V"),
+        .ram_block_type("M10K"),
+        .lpm_type("altsyncram"),
+        .width_a(32), .widthad_a(10), .numwords_a(1024),
+        .width_b(32), .widthad_b(10), .numwords_b(1024),
+        .width_byteena_a(4), .width_byteena_b(1), .byte_size(8),
+        .address_reg_b("CLOCK0"), .rdcontrol_reg_b("CLOCK0"),
+        .outdata_reg_b("UNREGISTERED"),
+        .clock_enable_input_a("BYPASS"), .clock_enable_input_b("BYPASS"),
+        .clock_enable_output_b("BYPASS"),
+        .read_during_write_mode_mixed_ports("DONT_CARE"),
+        .power_up_uninitialized("TRUE")
+    ) ram (
+        .clock0(ram_clk), .clock1(1'b1),
+        .address_a(waddr), .data_a(d), .wren_a(ram_we), .byteena_a(ram_byte_en),
+        .address_b(raddr), .q_b(q), .rden_b(1'b1),
+        .rden_a(1'b1), .q_a(), .data_b(32'b0), .wren_b(1'b0), .byteena_b(1'b1),
+        .clocken0(1'b1), .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1),
+        .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
+        .eccstatus()
+    );
+`endif
 endmodule
