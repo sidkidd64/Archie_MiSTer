@@ -60,6 +60,7 @@ module memc #(parameter ARM3_MODE = 0)
 
 	// vidc interface 
 	input         flybk,
+    output        video_dma_hold_o, // hold new VIDC requests until frame restart is complete
 
 	input         sndrq,
 	output        sndak,
@@ -109,7 +110,7 @@ reg			cpu_load;
 
 reg [3:0]	dma_ack_r;
 wire        dma_in_progress = cur_load | vid_load | snd_load;
-wire        dma_request     = (~flybk & (vidrq | currq)) | (memc_control[11] & sndrq);
+wire        dma_request     = (video_start_allowed & (vidrq | currq)) | (memc_control[11] & sndrq);
 reg         dma_request_r;    
 wire        video_dma_ip    = cur_load | vid_load;
 wire        sound_dma_ip    = snd_load;
@@ -119,6 +120,12 @@ wire        phycs, tablew, romcs, memcw;
 // burst, but must never discard one that SDRAM has already accepted.
 reg         flybk_d;
 reg         video_frame_reset_pending;
+// A reset/flyback discards the old FIFO contents, not an accepted
+// SDRAM burst. Hold new video/cursor requests until the old ownership
+// has drained and Vinit/Cinit have been reloaded.
+wire video_restart = flybk_d | video_frame_reset_pending;
+wire video_start_allowed = !flybk && (!ARM3_MODE || !video_restart);
+assign video_dma_hold_o = ARM3_MODE && (flybk || video_restart || video_dma_ip);
 
 // register addresses.
 localparam REG_Vinit 	= 3'b000;
@@ -318,9 +325,9 @@ always @(posedge clkcpu) begin : block
 		if (dma_request_r === 1'b1) begin
 		
 			// priority is to video over sound.
-			if (vidrq & ~flybk & ~dma_in_progress & ~cpu_load) begin
+			if (vidrq & video_start_allowed & ~dma_in_progress & ~cpu_load) begin
 				vid_load <= 1'b1;
-			end else if (currq & ~flybk & ~dma_in_progress & ~cpu_load) begin
+			end else if (currq & video_start_allowed & ~dma_in_progress & ~cpu_load) begin
 				cur_load <= 1'b1;
 			end else if (sndrq & ~dma_in_progress & ~cpu_load &
                          (!ARM3_MODE || memc_control[11])) begin
@@ -348,7 +355,7 @@ always @(posedge clkcpu) begin : block
 		end else begin 
 		
 			// cant wrap during a burst
-			if (vid_address > vid_end) begin
+			if (vid_address > vid_end && !(ARM3_MODE && video_frame_reset_pending)) begin
 
 					// loop back to vid_start when we reach the end.
 					vid_address <= vid_start;

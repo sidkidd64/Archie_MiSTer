@@ -135,6 +135,37 @@ accesses. The 25/8 MHz enables, VIDC sound logic and clock constraints
 are unchanged. Actual timing closure and speed still need the complete
 MiSTer fitter/STA build and hardware benchmarks.
 
+### Video mode change / DMA reserve (fifth hardware test)
+
+TEST4 feedback: Mode 28 showed image corruption after a mode switch;
+TEST3 did not. The new SDRAM mailbox is retained because both SDRAM and
+clock-crossing setup paths met timing in TEST4. Its added burst latency,
+however, exposes an insufficient video DMA reserve. In the new pin-level
+SDRAM/MEMC/VIDC DMA regression at a 25 MHz byte consumption rate, the TEST4
+8-word video FIFO underruns at byte 208 during a 640-pixel line with CPU
+memory traffic. Increasing the buffer alone makes that line pass, but
+still delivers old-buffer data at byte zero following a video-only
+reset, without a MEMC flyback edge.
+
+For ARM3 only, increase the video FIFO from 8 to 32 words (32 to 128
+bytes), synchronize the video reset into the MEMC clock domain, and
+treat video PLL reconfiguration as a video-only flyback for DMA.
+IOC's vertical interrupt still uses the real VIDC flyback. An old burst
+finishes in MEMC but its FIFO request is discarded; new FIFO requests
+are held until the old video/cursor ownership drains and Vinit/Cinit
+reload. The sound FIFO and mixer, SDRAM handshake, CPU/cache and clocks
+are unchanged. The deeper FIFO is a compatibility/stability tradeoff
+rather than the exact historical VIDC FIFO depth.
+
+The new automated regression checks 1,920 ordered display bytes,
+concurrent CPU reads, 12 sound DMA words and 16 cursor bytes; it changes
+the framebuffer during a simulated video-only reset with a burst in
+flight, then tests a short flyback with a pending burst. It is not a
+full RISC OS mode-change test: the video consumer and SDRAM chip are
+behavioral models, while MEMC, SDRAM controller and asynchronous
+DMA channels are the actual RTL. Hardware validation of Mode 28 and
+the next full fitter/STA build are required.
+
 ## Build
 
 In Quartus Prime Lite 17.0.2 with Cyclone V support:

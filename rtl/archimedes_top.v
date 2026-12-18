@@ -136,6 +136,16 @@ wire        vid_flybk; // VIDC FLYBK, pixel clock domain
 (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
 reg [1:0]   vid_flybk_cpu_sync = 2'b11;
 wire        vid_flybk_cpu = vid_flybk_cpu_sync[1];
+// PLL reconfiguration can halt the pixel clock and reset vflyback low.
+// Treat the separately synchronized reset as a video-only flyback for
+// MEMC/DMA, while leaving IOC's real vertical interrupt unchanged.
+(* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
+reg [1:0] video_reset_cpu_sync = 2'b11;
+always @(posedge CLKCPU_I)
+    if(RESET_I) video_reset_cpu_sync <= 2'b11;
+    else video_reset_cpu_sync <= {video_reset_cpu_sync[0], RESET_VIDEO_CPU_I};
+wire video_dma_flybk = vid_flybk_cpu | (ARM3_MODE && video_reset_cpu_sync[1]);
+wire video_dma_hold;
 wire        vid_req; // VIDC REQ
 wire        vid_ack; // VIDC ACK
 wire        cur_req; // VIDC cursor REQ
@@ -217,7 +227,8 @@ memc #(.ARM3_MODE(ARM3_MODE)) MEMC(
 	.mem_dat_i     ( MEM_DAT_I    ),
 
 	// vidc interface
-	.flybk         ( vid_flybk_cpu),
+	.flybk         ( video_dma_flybk),
+    .video_dma_hold_o( video_dma_hold ),
 	.vidrq         ( vid_req      ),
 	.vidak         ( vid_ack      ),
 	.currq         ( cur_req      ),
@@ -251,14 +262,15 @@ vidc #(.CLKCPU(CLKCPU), .ARM3_MODE(ARM3_MODE)) VIDC
 	.clkcpu    ( CLKCPU_I  ),
 	.rst_i     ( RESET_I   ),
 	.rst_vid_i ( RESET_VIDEO_I ),
-	.rst_vid_cpu_i ( RESET_VIDEO_CPU_I ),
+	.rst_vid_cpu_i ( ARM3_MODE ? video_reset_cpu_sync[1] : RESET_VIDEO_CPU_I ),
 	.rst_cmd_i ( RESET_COMMAND_I ),
 
 	.cpu_dat   ( cpu_dat_o ),
 
 	// memc
 	.flybk     ( vid_flybk ),
-	.flybk_sys ( vid_flybk_cpu ),
+	.flybk_sys ( video_dma_flybk ),
+    .dma_video_hold ( video_dma_hold ),
 	.vidak     ( vid_ack   ),
 	.vidrq     ( vid_req   ),
 	.curak     ( cur_ack   ),

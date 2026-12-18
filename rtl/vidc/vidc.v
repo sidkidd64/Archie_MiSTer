@@ -57,6 +57,7 @@ module vidc #(parameter CLKCPU = 42000000, parameter ARM3_MODE = 0)
 	output 		  sndrq,
 
 	input 	 	  flybk_sys,
+    input         dma_video_hold,
 	output 	 	  flybk,
 
 	// video outputs
@@ -163,7 +164,11 @@ vidc_timing TIMING(
 );
 
 // this module does the math for a DMA channel
-vidc_dmachannel VIDEODMA (
+// Mode 28 can consume a byte per pixel. The safe SDRAM mailbox adds
+// latency, so keep more than one 16-byte burst of reserve when the CPU
+// or cursor owns the bus. The ARM2 build retains its original depth.
+vidc_dmachannel #(.FIFO_SIZE(ARM3_MODE ? 5 : 3),
+                  .IMMEDIATE_RESET(ARM3_MODE)) VIDEODMA (
 
 	.rst_cpu	   ( flybk_sys | rst_i | rst_vid_cpu_i ),
 	.rst_dev	   ( flybk | rst_vid_i ),
@@ -174,14 +179,14 @@ vidc_dmachannel VIDEODMA (
 	.cpu_data	( viddat    ),
 	.ak			( vidak     ),
 	.rq			( vidrq		),
-	.stall		( 1'b0      ),
+	.stall		( ARM3_MODE ? dma_video_hold : 1'b0 ),
 
 	.dev_data	( pix_data  ),
 	.dev_ak		( pix_ack   )
 );
 
 // this module does the math for a DMA channel
-vidc_dmachannel #(.FIFO_SIZE(2)) CURSORDMA (
+vidc_dmachannel #(.FIFO_SIZE(2), .IMMEDIATE_RESET(ARM3_MODE)) CURSORDMA (
 
 	.rst_cpu		( flybk_sys | rst_i | rst_vid_cpu_i ),
 	.rst_dev		( flybk | rst_vid_i ),
@@ -192,7 +197,7 @@ vidc_dmachannel #(.FIFO_SIZE(2)) CURSORDMA (
 	.cpu_data	( viddat    ),
 	.ak			( curak     ),
 	.rq			( currq     ),
-	.stall		( 1'b0      ),
+	.stall		( ARM3_MODE ? dma_video_hold : 1'b0 ),
 
 	.dev_data	( csr_data  ),
 	.dev_ak		( csr_ack   )
