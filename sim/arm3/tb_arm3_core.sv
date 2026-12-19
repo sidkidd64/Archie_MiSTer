@@ -131,8 +131,14 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
         end
     end
 
+    `include "sim/arm3/arm3_timing.svh"
     initial begin
         for(i=0;i<256;i=i+1) begin rom[i]=32'he1a00000; ram[i]=0; end
+        if ($value$plusargs("TIMING_ADDS=%d",timing_adds)) begin
+            if (!$value$plusargs("TIMING_CONTROL=%d",timing_control))
+                $fatal(1,"Missing TIMING_CONTROL");
+            run_timing(timing_adds,timing_control);
+        end
         rom[0]=32'he59ff000;
         rom[2]=32'h03800020;
         rom[8]=32'hee100f10;

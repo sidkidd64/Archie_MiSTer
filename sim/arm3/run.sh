@@ -47,6 +47,11 @@ fi
     rtl/amber/{a23_core,a23_decode,a23_execute,a23_register_bank,a23_multiply,a23_alu,a23_barrel_shift,a23_coprocessor,arm3_fetch}.v \
     rtl/{memc,memc_translator,sdram}.v sim/arm3/{cpu_export_stub.v,sdram_model.sv,tb_arm3_core.sv}
 "$vvp" "$work/core_sdram"
+for adds in 2 8 24; do
+    "$vvp" "$work/core_sdram" +TIMING_ADDS="$adds" +TIMING_CONTROL=3
+done
+"$vvp" "$work/core_sdram" +TIMING_ADDS=8 +TIMING_CONTROL=7
+"$vvp" "$work/core_sdram" +TIMING_ADDS=8 +TIMING_CONTROL=0
 "$iv" "${args[@]}" -g2012 -s tb_arm3_video_dma -o "$work/video_dma" \
     rtl/{memc,memc_translator,sdram}.v rtl/vidc/{vidc_dmachannel,vidc_async_fifo}.v \
     sim/arm3/{sdram_model.sv,tb_arm3_video_dma.sv}

@@ -1,4 +1,4 @@
-# Archie ARM3 experiment — development milestone 1
+# Archie ARM3 experiment
 
 Target: Acorn A3000 with an ARM3 upgrade (25 MHz FCLK / 8 MHz MCLK).
 Upstream: MiSTer-devel/Archie_MiSTer, commit
@@ -45,6 +45,15 @@ historical CAM/BRAM implementation and replacement sequence are not cloned.
 
 The existing project `Archie.qpf` is the fallback; no OSD mode switch yet.
 Use the separate `Archie_ARM3.qpf` for the experiment.
+
+## Timing reference after TEST8
+
+The [hardware milestone](https://github.com/sidkidd64/Archie_MiSTer/tree/arm3-test8-milestone/releases/ARM3_TEST8)
+archives the tested RBF, SHA-256, source revision and Quartus summaries.
+The [ARM3Check benchmark](bench/README.md) runs the same three ARM loops
+on a MiSTer or original machine and in the CPU/MEMC/SDRAM testbench.
+It separates CPU enables, pipeline advances, instructions and bus reads.
+The new tests leave TEST8's synthesizable logic unchanged.
 
 ## Simulate
 
