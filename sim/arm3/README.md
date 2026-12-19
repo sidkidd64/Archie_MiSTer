@@ -166,35 +166,6 @@ behavioral models, while MEMC, SDRAM controller and asynchronous
 DMA channels are the actual RTL. Hardware validation of Mode 28 and
 the next full fitter/STA build are required.
 
-### Parallel physical cache banks (sixth hardware test)
-
-TEST5's worst CPU setup path (-1.106 ns) ran from the execute mode/
-register bank through barrel shift, ALU/address generation, late set
-selection, tag comparison and M10K read address. The fitted set-select
-node had 1,412 loads in the detailed TimeQuest path. TEST6 removes the
-late 4:1 tag mux by comparing all four sets independently and encoding
-the 64 ways of each set with balanced reductions. Four 256x32 M10K
-banks are read in parallel; the registered VA[5:4] chooses the matching
-bank's data, hit and way after the synchronous RAM read. Writes target
-only the addressed bank. The total capacity (4 KiB), four sets of 64
-ways, replacement, fill and hit latency, CP15 behavior, and 25/8 MHz
-clock enables are unchanged. No new timing exceptions or clock changes.
-The parallel lookup may consume more logic than the previous tag mux.
-
-The expanded fetch regression fills all 256 lines and reads all 1,024
-words, applies all 16 byte masks in every bank, checks replacement
-isolation, and verifies 250 cache hit retirements in 420 system cycles
-with a different bank on every access. The original TEST5 RTL and new
-TEST6 RTL both pass the same expanded test (7,106 checks), including
-the identical 58-word uncached stream result. The full portable and
-Intel M10K-model suites pass, including the TEST5 graphics regression.
-An isolated 256x32 bank synthesized in Quartus 17.0.2 with 8,192
-block-memory bits and zero data registers. The complete fetch module
-also synthesized with 32,768 block-memory bits and 5,838 control/tag
-registers. This confirms the four data banks remain in RAM, not
-32K data flip-flops. Full FPGA timing closure and physical resource
-usage must be measured by the GitHub build.
-
 ## Build
 
 In Quartus Prime Lite 17.0.2 with Cyclone V support:
