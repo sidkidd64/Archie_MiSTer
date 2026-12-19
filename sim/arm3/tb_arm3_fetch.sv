@@ -27,9 +27,6 @@ module tb_arm3_fetch;
         .o_wb_we(wb_we),.o_wb_cyc(wb_cyc),.o_wb_stb(wb_stb),.o_wb_tga(wb_tga),
         .i_wb_dat(wb_rdata),.i_wb_ack(ack),.i_wb_err(err)
     );
-    // Wishbone slave: variable-latency, one acknowledgement per STB.
-    // Addresses alias to this small RAM deliberately; the test explicitly
-    // exercises the cache's virtual tagging and alias invalidation.
     reg [31:0] mem[0:4095];
     integer reads=0, writes=0, k;
     integer delay_count=0;
@@ -126,12 +123,10 @@ module tb_arm3_fetch;
         for(i=0;i<4096;i=i+1) mem[i]=32'hcafe0000+i;
         repeat(4) @(negedge clk);
         reset=0;
-        // Exact average clock enables and cache-off/MCLK pacing.
         fc=0; mc=0;
         repeat(42) begin @(posedge clk); if(dut.f_tick) fc++; if(dut.m_tick) mc++; end
         check(fc==25 && mc==8,"clock ratio");
         @(negedge clk);
-        // Wrapped four-word fill begins at the requested word.
         rd(32'h108,mem['h42],4);
         rd(32'h100,mem['h40],0);
         rd(32'h104,mem['h41],0);
@@ -140,8 +135,6 @@ module tb_arm3_fetch;
         rd(32'h104,32'h12345678,0);
         wr(32'h105,32'h0000aa00,4'b0010);
         rd(32'h104,32'h1234aa78,0);
-        // A warmed sequential stream can retire on every FCLK enable.
-        // Lookahead emulates the Amber pipeline advancing at a clock edge.
         @(negedge clk); addr=32'h100; addr_next=32'h104; valid=1;
         old_reads=reads;
         repeat(5) begin
@@ -162,9 +155,6 @@ module tb_arm3_fetch;
         end
         valid=0;
         check(retire_count==25 && fc==25 && reads==old_reads,"25 FCLK cache-hit cycles");
-        // Measure consecutive external cycles (e.g. a mixer copying data to
-        // a DMA buffer) with the ARM3 cache disabled. Use the variable-latency bus slave
-        // to represent a mixture of short and longer transactions.
         cache_en=0;
         @(negedge clk); addr=32'h800; addr_next=addr+4; valid=1;
         retire_count=0;
@@ -176,23 +166,19 @@ module tb_arm3_fetch;
                 @(negedge clk); addr=addr_next; addr_next=addr+4;
             end else @(negedge clk);
         end
-        // Finish the outstanding access before dropping valid.
         while(stall) @(negedge clk);
         @(posedge clk); @(negedge clk); valid=0;
         cache_en=1;
         $display("UNCACHED_STREAM: %0d words per 420 system cycles",retire_count);
         check(retire_count>=48,"uncached stream should exceed the old double-M-tick bottleneck");
         check(retire_count<=80,"uncached stream exceeds the 8 MHz retire ceiling");
-        // Write misses never allocate.
         wr(32'h200,32'h98765432,4'hf);
         rd(32'h200,32'h98765432,4);
-        // Cache disable still allows update-through.
         cache_en=0;
         rd(32'h104,32'h1234aa78,1);
         wr(32'h104,32'h87654321,4'hf);
         cache_en=1;
         rd(32'h104,32'h87654321,0);
-        // Non-cacheable regions, physical RAM, IOC, overlay.
         cacheable[0]=0;
         rd(32'h300,mem['hc0],1); rd(32'h300,mem['hc0],1);
         cacheable[0]=1;
@@ -202,7 +188,6 @@ module tb_arm3_fetch;
         rd(32'h00000300,mem['hc0],1);
         overlay=0;
         rd(32'h00000300,mem['hc0],4);
-        // SWP read bypasses cache; lock held until its write.
         old_reads=reads;
         access(32'h104,0,0,4'hf,1,0,d);
         check(reads-old_reads==1 && wb_cyc && !wb_stb,"SWP read/lock");
@@ -210,7 +195,6 @@ module tb_arm3_fetch;
         access(32'h104,1,32'h13572468,4'hf,0,0,d);
         check(writes-old_writes==1 && !wb_cyc,"SWP write/unlock");
         rd(32'h104,32'h13572468,0);
-        // Separate/shared address spaces and CP15 flush.
         shared=0; config_flush=1;
         @(negedge clk); config_flush=0;
         rd(32'h104,32'h13572468,4);
@@ -223,46 +207,38 @@ module tb_arm3_fetch;
         rd(32'h104,32'h13572468,4);
         privileged=0;
         rd(32'h104,32'h13572468,0);
-        // Update mask prevents cache writes.
         updateable[0]=0;
         wr(32'h104,32'h22222222,4'hf);
         rd(32'h104,32'h13572468,0);
         flush_cache();
         rd(32'h104,32'h22222222,4);
         updateable[0]=1;
-        // Disruptive region flushes all cache tags, also with cache off.
         disruptive[24]=1;
         cache_en=0;
         wr(32'h03000000,32'h12345678,4'hf);
         cache_en=1;
         rd(32'h104,32'h22222222,4);
-        // Physical alias writes and MEMC remap automatically invalidate.
         wr(32'h02000104,32'h33333333,4'hf);
         rd(32'h104,32'h33333333,4);
         wr(32'h03800000,32'h0,4'hf);
         rd(32'h104,32'h33333333,4);
-        // Sound/video DMA pointer writes are NOT page-map changes.
-        wr(32'h03680000,32'h0,4'hf); // Sstart
-        wr(32'h036a0000,32'h0,4'hf); // SendN
-        wr(32'h036c0000,32'h0,4'hf); // Sptr
+        wr(32'h03680000,32'h0,4'hf);
+        wr(32'h036a0000,32'h0,4'hf);
+        wr(32'h036c0000,32'h0,4'hf);
         rd(32'h104,32'h33333333,0);
-        wr(32'h036e0000,32'h0,4'hf); // MEMC control: conservative flush
+        wr(32'h036e0000,32'h0,4'hf);
         rd(32'h104,32'h33333333,4);
-        // Aborted fill does not install a tag.
         error_enable=1; error_address=32'h40c;
         access(32'h400,0,0,4'hf,0,1,d);
         error_enable=0;
         rd(32'h400,mem['h100],4);
-        // Aborted write does not update cache or RAM.
         error_enable=1; error_address=32'h400;
         access(32'h400,1,32'hdeaddead,4'hf,0,1,d);
         error_enable=0;
         rd(32'h400,mem['h100],0);
-        // Fill all 64 ways of a set (lines separated by 64 bytes).
         flush_cache();
         for(i=0;i<64;i=i+1) rd(32'h1000+i*64, mem[(32'h1000+i*64)>>2],4);
         for(i=0;i<64;i=i+1) rd(32'h1000+i*64, mem[(32'h1000+i*64)>>2],0);
-        // Reset invalidates all ways.
         @(negedge clk); reset=1;
         repeat(3) @(negedge clk);
         reset=0;

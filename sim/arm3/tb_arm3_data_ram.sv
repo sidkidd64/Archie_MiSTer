@@ -1,6 +1,4 @@
 `timescale 1ns/1ps
-// Test every physical cache word and every byte-enable mask against both
-// the portable model and Intel's Cyclone V altsyncram simulation model.
 module tb_arm3_data_ram;
     reg clk = 0;
     always #5 clk = ~clk;

@@ -50,9 +50,6 @@ module vidc_dmachannel
 );
 
 parameter FIFO_SIZE = 3;
-// Video/cursor FIFO resets discard outstanding data immediately. MEMC
-// owns and drains the old burst; stall prevents accepting its ACKs as
-// part of a new request. Keep the legacy request reset for other channels.
 parameter IMMEDIATE_RESET = 0;
 
 // each channel has a fifo of a different size. 
@@ -97,8 +94,6 @@ always @(posedge clkcpu) begin : block
 			if (&dma_count) rq <= 0;
 		end
 	end
-	// Start DMA only if there is a space at least for 4 items
-	// DMA uses burst with 4 items (8 SDRAM reads)
 	else if(~stall & can_burst) begin
 		dma_count <= 0;
 		rq <= 1;

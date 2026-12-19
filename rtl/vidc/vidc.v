@@ -164,9 +164,6 @@ vidc_timing TIMING(
 );
 
 // this module does the math for a DMA channel
-// Mode 28 can consume a byte per pixel. The safe SDRAM mailbox adds
-// latency, so keep more than one 16-byte burst of reserve when the CPU
-// or cursor owns the bus. The ARM2 build retains its original depth.
 vidc_dmachannel #(.FIFO_SIZE(ARM3_MODE ? 5 : 3),
                   .IMMEDIATE_RESET(ARM3_MODE)) VIDEODMA (
 

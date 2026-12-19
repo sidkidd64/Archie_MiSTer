@@ -1,11 +1,8 @@
 `timescale 1ns/1ps
-// Small command/data model: BL8 wrap, CAS latency 3, byte masks, four
-// banks, low four row bits. Electrical timing/retention are not modeled.
 module arm3_sdram_model(
     input sd_clk, input [12:0] sa, input [1:0] ba,dqm,
     input cs,ras,cas,wen, inout [15:0] dq
 );
-    // Small bank/row memory, deliberately different patterns per bank and row.
     reg [15:0] mem[0:32767];
     reg [3:0] row[0:3];
     reg [15:0] data_out;
@@ -48,8 +45,6 @@ module arm3_sdram_model(
 
 endmodule
 
-// Only the SDRAM clock pin uses this primitive; no need for a vendor model
-// in the portable run. The test samples commands on the actual falling edge.
 `ifdef ARM3_PORTABLE_SIM
 module altddio_out #(
     parameter extend_oe_disable="OFF", intended_device_family="Cyclone V",

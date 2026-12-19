@@ -28,10 +28,10 @@
 module sdram #(parameter ARM3_MODE = 0)
 (
 	// interface to the MT48LC16M16 chip
-	input            sd_clk,	  // SDRAM clock (126 MHz in Archie)
+	input            sd_clk,
 	input            sd_rst,	  // reset the sdram controller.
 	output           sd_cke,	  // clock enable.
-	inout     [15:0] sd_dq,		  // 16 bit bidirectional data bus
+	inout     [15:0] sd_dq,
 	output reg[12:0] sd_addr,	  // 13 bit multiplexed address bus
 	output    [1:0]  sd_dqm,	  // two byte masks
 	output reg[1:0]  sd_ba,		  // two banks
@@ -39,12 +39,12 @@ module sdram #(parameter ARM3_MODE = 0)
 	output           sd_we_n,	  // write enable
 	output           sd_ras_n,	  // row address select
 	output           sd_cas_n,	  // columns address select
-	output           sd_ready,	  // sd ready.
+	output           sd_ready,
 	output           sd_clk_out,
 
 	// cpu/chipset interface
 
-	input            wb_clk,     // 42 MHz chipset clock
+	input            wb_clk,
 	input     [31:0] wb_dat_i,	// data input from chipset/cpu
 	output reg[31:0] wb_dat_o = 0,	// data output to chipset/cpu
 	output reg       wb_ack = 0, 
@@ -79,9 +79,6 @@ localparam MODE = { 3'b000, NO_WRITE_BURST, OP_MODE, CAS_LATENCY, ACCESS_TYPE, B
 reg  [8:0] reset = 0;
 reg        sd_ready_mem = 0;
 
-// The ready flag is generated at 126 MHz. In the ARM3 build it must
-// never feed the 42 MHz chipset reset/pagetable/cache logic directly.
-// Preserve the original output for the legacy project.
 generate if (ARM3_MODE) begin: ready_cdc
     (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
     reg [1:0] sync = 2'b00;
@@ -105,7 +102,6 @@ wire       sd_reading = wb_stb & wb_cyc & ~wb_we;
 wire       sd_writing = wb_stb & wb_cyc & wb_we;
 
 localparam CYCLE_IDLE       = 4'd0;
-// ARM3: snapshot a pending Wishbone request before driving SDRAM pins.
 localparam CYCLE_PREP       = 4'd15;
 localparam CYCLE_RAS_START  = CYCLE_IDLE;
 localparam CYCLE_RFSH_START = CYCLE_RAS_START; 
@@ -126,18 +122,11 @@ localparam CYCLE_RFSH_END   = CYCLE_RFSH_START + RFC_DELAY;
 localparam RAM_CLK          = 126000000;
 localparam REFRESH_PERIOD   = (RAM_CLK / (16 * 8192));
 
-// Capture the whole request in the memory clock domain. The Wishbone
-// master holds it stable until ACK. In ARM3 mode only the snapshot can
-// drive ACT/CAS or decide how an in-flight command terminates.
 reg [23:2] txn_adr;
 reg [31:0] txn_data;
 reg [3:0] txn_sel;
 reg txn_write;
 
-// ARM3 request mailbox. Payload is registered in the chipset domain and
-// held until the memory controller has finished. The toggle is synchronized
-// before capturing the payload, so ACT and CAS cannot see a changing
-// translated CPU address or the next ROM-loader word.
 reg [23:2] request_adr;
 reg [31:0] request_data;
 reg [3:0] request_sel;
@@ -263,7 +252,7 @@ always @(posedge sd_clk) begin
 				// this is the first CAS cycle
 				CYCLE_CAS0: begin 
 					// always, always read on a 32bit boundary and completely ignore the lsb of wb_adr.
-					sd_addr           <= { 4'b0000, active_adr[9:2], 1'b0 };  // no auto precharge
+					sd_addr           <= { 4'b0000, active_adr[9:2], 1'b0 };
 
 					if (active_read) begin
 						sd_cmd         <= CMD_READ;
@@ -312,10 +301,6 @@ always @(posedge sd_clk) begin
 	end
 end
 
-// The ARM3 path acknowledges each write exactly once (even with CTI=010,
-// as used by MEMC), and delivers exactly four ACKs for a BL8 read. A new
-// request can only launch after the master has sampled the final ACK.
-// This also isolates the 42 MHz translator from the fast SDRAM FSM.
 generate if (ARM3_MODE) begin: wb_mailbox
     localparam WB_IDLE=2'd0, WB_WAIT=2'd1, WB_BURST=2'd2, WB_FINISH=2'd3;
     reg [1:0] state = WB_IDLE;

@@ -1,7 +1,4 @@
 `timescale 1ns/1ps
-// Real Amber + ARM3 fetch + Archie MEMC. Run against either a simplified
-// burst slave or the real SDRAM controller and small pin-level SDRAM model.
-// No ROM image or proprietary OS content is needed.
 module tb_arm3_core #(parameter REAL_SDRAM=0);
     reg clk=0; always #(REAL_SDRAM ? 12 : 5) clk=~clk;
     reg reset=1;
@@ -23,6 +20,15 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
         .o_wb_dat(cpu_wdata),.o_wb_cyc(cyc),.o_wb_stb(stb),
         .i_wb_ack(ack),.i_wb_err(err),.o_wb_tga(spvmd)
     );
+    always @(negedge clk)
+        if (!reset) begin
+            case (cpu.u_execute.status_bits_mode)
+                2'd0: if (cpu.u_execute.status_bits_mode_oh !== 4'b0001) $fatal(1,"USR mode encoding");
+                2'd1: if (cpu.u_execute.status_bits_mode_oh !== 4'b0100) $fatal(1,"FIQ mode encoding");
+                2'd2: if (cpu.u_execute.status_bits_mode_oh !== 4'b0010) $fatal(1,"IRQ mode encoding");
+                2'd3: if (cpu.u_execute.status_bits_mode_oh !== 4'b1000) $fatal(1,"SVC mode encoding");
+            endcase
+        end
     memc #(.ARM3_MODE(1)) memc_dut (
         .clkcpu(clk),.rst_i(reset),.rom_overlay_o(overlay),
         .cpu_we(we),.cpu_stb(stb),.cpu_cyc(cyc),.cpu_err(err),.cpu_ack(ack),
@@ -54,8 +60,6 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
             .dqm(dqm),.cs(cs),.ras(ras),.cas(cas),.wen(wen));
         integer m;
         initial begin
-            // ROM and RAM test vectors are prepared at time zero. Bank 1
-            // models the MEMC high ROM window, bank 0 models logical RAM.
             #1;
             for(m=0;m<256;m=m+1) begin
                 {chip.mem[8192+2*m+1],chip.mem[8192+2*m]}=rom[m];
@@ -86,8 +90,6 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
             video_words <= video_words+1;
             if(video_words==3) vidrq <= 0;
         end
-        // Both DMA jobs compete with the CPU's cache activity. Sound must
-        // see all eight words in the two bursts, in the correct order.
         if(sndak) begin
             if(mem_rdata !== (32'h76543210 + sound_words))
                 $fatal(1,"sound DMA word %0d corrupt: %h",sound_words,mem_rdata);
@@ -126,68 +128,60 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
         end
     end
 
-    // Original test program assembled directly from ARMv2a opcodes:
-    // reset overlay -> ROM, configure CP15, load/store/byte write,
-    // cache flush, SWP and final marker.
     initial begin
         for(i=0;i<256;i=i+1) begin rom[i]=32'he1a00000; ram[i]=0; end
-        rom[0]=32'he59ff000; // ldr pc,[pc,#0]
+        rom[0]=32'he59ff000;
         rom[2]=32'h03800020;
-        rom[8]=32'hee100f10; // mrc p15,0,r0,c0,c0,0
-        rom[9]=32'he3e01000; // mvn r1,#0
-        rom[10]=32'hee031f10; // mcr p15,0,r1,c3,c0,0
-        rom[11]=32'hee041f10; // mcr p15,0,r1,c4,c0,0
-        rom[12]=32'he3a01003; // mov r1,#3
-        rom[13]=32'hee021f10; // mcr p15,0,r1,c2,c0,0
-        rom[14]=32'hee122f10; // mrc p15,0,r2,c2,c0,0
-        rom[15]=32'heb00001f; // bl sound_setup (ROM word 48)
-        rom[16]=32'he3a04042; // mov r4,#0x42
-        rom[17]=32'he5834000; // str r4,[r3]
-        rom[18]=32'he5935000; // ldr r5,[r3]
-        rom[19]=32'he2844001; // add r4,r4,#1
-        rom[20]=32'he5834000; // str r4,[r3]
-        rom[21]=32'he5936000; // ldr r6,[r3]
-        rom[22]=32'he2844001; // add r4,r4,#1
-        rom[23]=32'he1037094; // swp r7,r4,[r3]
-        rom[24]=32'he5938000; // ldr r8,[r3]
-        rom[25]=32'hee010f10; // mcr p15,0,r0,c1,c0,0
-        rom[26]=32'he593a000; // ldr r10,[r3]
-        rom[27]=32'he5830004; // str r0,[r3,#4] : pass marker
-        rom[28]=32'he3a03401; // mov r3,#0x01000000 (unmapped)
-        rom[29]=32'he5934000; // ldr r4,[r3] -> data abort
-        rom[30]=32'heafffffe; // b . (must not reach)
-        // Data abort vector 0x10 in logical RAM: jump to high ROM handler.
+        rom[8]=32'hee100f10;
+        rom[9]=32'he3e01000;
+        rom[10]=32'hee031f10;
+        rom[11]=32'hee041f10;
+        rom[12]=32'he3a01003;
+        rom[13]=32'hee021f10;
+        rom[14]=32'hee122f10;
+        rom[15]=32'heb00001f;
+        rom[16]=32'he3a04042;
+        rom[17]=32'he5834000;
+        rom[18]=32'he5935000;
+        rom[19]=32'he2844001;
+        rom[20]=32'he5834000;
+        rom[21]=32'he5936000;
+        rom[22]=32'he2844001;
+        rom[23]=32'he1037094;
+        rom[24]=32'he5938000;
+        rom[25]=32'hee010f10;
+        rom[26]=32'he593a000;
+        rom[27]=32'he5830004;
+        rom[28]=32'he3a03401;
+        rom[29]=32'he5934000;
+        rom[30]=32'heafffffe;
         ram[4]=32'he59ff000;
         ram[6]=32'h03800080;
-        rom[32]=32'he3a0c07d; // mov r12,#0x7d
-        rom[33]=32'he3a03c01; // mov r3,#0x100
-        rom[34]=32'he583c008; // str r12,[r3,#8] : data abort marker
-        rom[35]=32'heafffffe; // b .
-        // Configure a physical sound buffer through actual MEMC registers,
-        // not testbench forces. The sound write must not disturb L1 tags.
-        rom[48]=32'he59fb01c; // ldr r11,[pc,#28] -> word 57 Sstart
-        rom[49]=32'he58b0000; // str r0,[r11]
-        rom[50]=32'he59fb018; // -> word 58 SendN
+        rom[32]=32'he3a0c07d;
+        rom[33]=32'he3a03c01;
+        rom[34]=32'he583c008;
+        rom[35]=32'heafffffe;
+        rom[48]=32'he59fb01c;
+        rom[49]=32'he58b0000;
+        rom[50]=32'he59fb018;
         rom[51]=32'he58b0000;
-        rom[52]=32'he59fb014; // -> word 59 Sptr
+        rom[52]=32'he59fb014;
         rom[53]=32'he58b0000;
-        rom[54]=32'he59fb010; // -> word 60 control, sound DMA enabled
+        rom[54]=32'he59fb010;
         rom[55]=32'he58b0000;
-        rom[56]=32'hea000003; // branch to word 61 (skip literals)
-        rom[57]=32'h03680080; // Sstart=0x200
-        rom[58]=32'h036a0084; // SendN=0x210 (two 16-byte bursts)
+        rom[56]=32'hea000003;
+        rom[57]=32'h03680080;
+        rom[58]=32'h036a0084;
         rom[59]=32'h036c0000;
         rom[60]=32'h036e0800;
-        rom[61]=32'he3a03c01; // displaced mov r3,#0x100
-        rom[62]=32'he1a0f00e; // mov pc,lr (return to word 16)
+        rom[61]=32'he3a03c01;
+        rom[62]=32'he1a0f00e;
         for(i=0;i<8;i=i+1) ram[128+i]=32'h76543210+i;
         repeat(5) @(negedge clk);
         wait(ram_ready===1'b1);
         @(negedge clk); reset=0;
-        // A video fetch requests the SDRAM during an actual CPU/cache run.
         wait(cpu.cache_enable===1'b1);
         @(negedge clk); flybk=0; vidrq=1;
-        // Trigger sound while CPU is in the main program.
         wait(memc_dut.memc_control[11]===1'b1);
         @(negedge clk); sndrq=1;
         wait(sound_words==4);

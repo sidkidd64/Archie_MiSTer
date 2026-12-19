@@ -48,7 +48,7 @@ module a23_core #(parameter ARM3_MODE = 0)
 	input                       i_irq,              // Interrupt request, active high
 	input                       i_firq,             // Fast Interrupt request, active high
 	
-	input                       i_rom_overlay,      // MEMC reset overlay is active
+	input                       i_rom_overlay,
 	input                       i_system_rdy,       // Amber is stalled when this is low
 	
 	// Wishbone Master I/F

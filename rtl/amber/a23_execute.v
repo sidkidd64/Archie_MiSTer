@@ -159,6 +159,7 @@ reg  [3:0]          status_bits_flags = 'd0;
 wire [1:0]          status_bits_mode_nxt;
 wire [1:0]          status_bits_mode_nr;
 reg  [1:0]          status_bits_mode = SVC;
+reg  [3:0]          status_bits_mode_oh = 4'b1000;
                     // raw rs select
 wire [1:0]          status_bits_mode_rds_nxt;
 wire [1:0]          status_bits_mode_rds_nr;
@@ -484,6 +485,8 @@ begin
      
         status_bits_flags       <= status_bits_flags_update       ? status_bits_flags_nxt        : status_bits_flags;
         status_bits_mode        <=  status_bits_mode_nr;
+        if (status_bits_mode_update)
+            status_bits_mode_oh <= oh_status_bits_mode(status_bits_mode_nxt);
         status_bits_mode_rds_oh <= status_bits_mode_rds_oh_update ? status_bits_mode_rds_oh_nxt  : status_bits_mode_rds_oh;
         status_bits_mode_rds    <= status_bits_mode_rds_nr;
         status_bits_irq_mask    <= status_bits_irq_mask_update    ? status_bits_irq_mask_nxt     : status_bits_irq_mask;
@@ -563,6 +566,7 @@ a23_register_bank u_register_bank(
     .i_reg                   ( reg_write_nxt             ),
     .i_mode_idec             ( i_status_bits_mode        ),
     .i_mode_exec             ( status_bits_mode          ),
+    .i_mode_exec_oh          ( status_bits_mode_oh       ),
 
     .i_status_bits_flags     ( status_bits_flags         ),
     .i_status_bits_irq_mask  ( status_bits_irq_mask      ),

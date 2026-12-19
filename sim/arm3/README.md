@@ -200,3 +200,26 @@ the experimental source archive.
    original core, including cache-off compatibility.
 5. Benchmark cold/hot instruction and data loops against a real 25 MHz ARM3
    A3000 with 8 MHz memory, then tune the FCLK/MCLK cycle model.
+
+### Register operand selection (TEST7)
+
+TEST7 starts from the exact TEST5 tree after the TEST6 cache-bank experiment
+was reverted. The worst TEST5 setup path started at the CPU mode bits and
+passed through the register bank, ALU and cache way selection. Register the
+one-hot execution mode alongside the original two-bit mode, and select Rm
+and Rn from their mutually exclusive physical banks in parallel. RDS keeps
+its separate user-mode override; PC/status formatting, register writes,
+stall behavior, cache geometry, MEMC/SDRAM, VIDC and clock enables are
+unchanged. No additional pipeline cycles or timing exceptions are added.
+
+The dedicated reference-model regression checks 30,720 operand and PC
+values across all four modes, user-bank load/store overrides,
+stalled writes, reset and distinct bank contents. It also passes with the
+original TEST5 register bank. The CPU integration test checks the registered
+one-hot encoding every active cycle. Both complete portable and Quartus RAM
+model regression suites pass. A full placement/routing and timing report
+and real MiSTer testing are still required to establish improvement.
+Project-authored descriptive HDL comments were removed without changing
+the executable tokens; upstream license notices and synthesis directives
+were retained.
+

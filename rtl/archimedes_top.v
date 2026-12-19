@@ -136,9 +136,6 @@ wire        vid_flybk; // VIDC FLYBK, pixel clock domain
 (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
 reg [1:0]   vid_flybk_cpu_sync = 2'b11;
 wire        vid_flybk_cpu = vid_flybk_cpu_sync[1];
-// PLL reconfiguration can halt the pixel clock and reset vflyback low.
-// Treat the separately synchronized reset as a video-only flyback for
-// MEMC/DMA, while leaving IOC's real vertical interrupt unchanged.
 (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *)
 reg [1:0] video_reset_cpu_sync = 2'b11;
 always @(posedge CLKCPU_I)

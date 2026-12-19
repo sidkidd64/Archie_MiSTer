@@ -1,7 +1,4 @@
 `timescale 1ns/1ps
-// Real MEMC, SDRAM controller and asynchronous VIDC DMA FIFO at the
-// approximate 42/126/50 MHz clocks. The consumer models a 25 MHz 8-bpp
-// display, including blanking and a video-only PLL reset mid-burst.
 module tb_arm3_video_dma;
     reg cpu_clk=0, sd_clk=0, pix_clk=0;
     always #12 cpu_clk=~cpu_clk;
@@ -111,8 +108,6 @@ module tb_arm3_video_dma;
     endtask
     integer cpu_reads=0;
     reg compete=0;
-    // A real MEMC CPU access on every available slot, in a different
-    // memory area. Verify completion and relinquish STB after each ACK.
     task automatic cpu_traffic;
         integer n,guard;
         begin
@@ -172,14 +167,13 @@ module tb_arm3_video_dma;
         wait(ready);
         @(negedge cpu_clk); rst=0;
         mode_buffer('h1000);
-        reg_write(26'h3660000+('h800>>2)); // cursor initial pointer
-        reg_write(26'h3680000+('h900>>2)); // sound start/end
+        reg_write(26'h3660000+('h800>>2));
+        reg_write(26'h3680000+('h900>>2));
         reg_write(26'h36a0000+('h9f0>>2));
         reg_write(26'h36c0000);
         reg_write(26'h36e0800);
         @(negedge cpu_clk); flybk=0;
         repeat(150) @(posedge cpu_clk);
-        // Active 8bpp line with CPU competing for the real SDRAM bus.
         compete=1;
         fork
             cpu_traffic;
@@ -187,9 +181,6 @@ module tb_arm3_video_dma;
             begin repeat(20) @(negedge pix_clk); cursor_scan('h800,8); end
             begin scan('h1000,640); compete=0; end
         join
-        // At mode change the VIDC is reset while MEMC already owns a
-        // burst. It must drain, then the new buffer must restart at Vinit.
-        // FIFO consumption resumes briefly to guarantee a pending burst.
         @(negedge pix_clk); pixel_on=1;
         wait(memc_dut.vid_load && !vidak);
         @(negedge cpu_clk); mode_reset=1; pixel_on=0;
@@ -202,8 +193,6 @@ module tb_arm3_video_dma;
             scan('h3000,640);
             cursor_scan('ha00,8);
         join
-        // Short normal flyback during a pending burst: it ends before
-        // SDRAM necessarily returned all four old words.
         @(negedge pix_clk); pixel_on=1;
         wait(memc_dut.vid_load && !vidak);
         @(negedge cpu_clk); flybk=1; pixel_on=0;

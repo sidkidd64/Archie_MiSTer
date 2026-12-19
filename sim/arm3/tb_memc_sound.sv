@@ -1,5 +1,4 @@
 `timescale 1ns/1ps
-// Direct MEMC register and sound DMA regression, independent of CPU timing.
 module tb_memc_sound;
     reg clk=0; always #5 clk=~clk;
     reg rst=1, cyc=0, stb=0, we=0;
@@ -33,7 +32,6 @@ module tb_memc_sound;
             old_acks=local_acks; timeout=0;
             while(!cpu_ack && timeout<100) begin @(negedge clk); timeout++; end
             if(!cpu_ack || cpu_err) $fatal(1,"register %h did not acknowledge",a);
-            // Hold the original STB through three more cycles: no double ACK.
             repeat(3) @(negedge clk);
             if(local_acks!=old_acks+1) $fatal(1,"nonunique local ACK");
             cyc=0; stb=0; we=0;
@@ -42,18 +40,15 @@ module tb_memc_sound;
     endtask
     initial begin
         repeat(5) @(negedge clk); rst=0;
-        // Consecutive MEMC commands without unrelated SDRAM/ROM reads.
-        write_reg(26'h3680080); // Sstart 0x200
-        write_reg(26'h36a0084); // SendN 0x210
-        write_reg(26'h36c0000); // Sptr: activates buffer
-        write_reg(26'h36e0800); // enable sound DMA
+        write_reg(26'h3680080);
+        write_reg(26'h36a0084);
+        write_reg(26'h36c0000);
+        write_reg(26'h36e0800);
         if(dut.snd_sptr!==19'h200 || dut.snd_endc!==19'h210 || sirq_n!==1'b0)
             $fatal(1,"initial pointer/end/IRQ state incorrect");
-        write_reg(26'h36800c0); // queue second buffer 0x300
-        write_reg(26'h36a00c4); // end 0x310
+        write_reg(26'h36800c0);
+        write_reg(26'h36a00c4);
         if(sirq_n!==1'b1) $fatal(1,"queued buffer IRQ state incorrect");
-        // Freeze an in-progress burst, then attempt a pointer swap. It must
-        // wait for the full old burst, without writing the pointer early.
         @(negedge clk); allow_ack=0; sndrq=1;
         wait(dut.snd_load===1'b1);
         fork

@@ -1,15 +1,4 @@
-// ARM3-compatible unified cache and fetch path for Archie_MiSTer.
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//
-// Experimental A3000/ARM3 upgrade. 4 KiB: four sets, 64 ways, four words
-// per line. Tags use the CPU's virtual address, as on VL86C020.
-// The data array is synchronous RAM; the next Amber address is looked up
-// speculatively so consecutive cache hits can retire on consecutive F ticks.
-// BUS transactions are individual Wishbone accesses, not Amber burst
-// transactions: the existing MEMC adapter already performs SDRAM bursts.
-//
-// FCLK and MCLK are *clock enables*, averaging 25 and 8 MHz at 42 MHz.
-// This is a timing approximation, not the original ARM3 bus-cycle model.
 module arm3_fetch #(
     parameter SYS_MHZ = 42,
     parameter CPU_MHZ = 25,
@@ -67,26 +56,19 @@ module arm3_fetch #(
     localparam IDLE = 2'd0, BUS = 2'd1, NEXT_WORD = 2'd2, DONE = 2'd3;
     reg [1:0] state;
 
-    // The MEMC's low ROM overlay must never be cached as logical RAM.
-    // In this core only the high ROM window is actually backed by ROM.
-    // Physical RAM, IOC and low ROM/VIDC/MEMC register windows bypass L1.
     wire logical_ram = i_address[31:25] == 0 &&
                        !(i_rom_overlay && i_address[24:19] == 0);
     wire high_rom = i_address[31:26] == 0 && i_address[25:23] == 3'b111;
     wire cacheable_read = i_cache_enable && !i_exclusive && !i_write_enable &&
                           (logical_ram || high_rom) && i_cacheable_area[i_address[25:21]];
-    // Writes always go to MEMC first, even with a cache hit.
-    // A logical RAM write updates a matching entry if CP15 permits it.
     wire updateable_write = i_write_enable && logical_ram &&
                            i_updateable_area[i_address[25:21]];
     wire scope_bit = !i_cache_shared && i_translate;
 
     reg [255:0] valid;
-    reg [19:0] tag [0:255];  // VA[25:6]
+    reg [19:0] tag [0:255];
     reg        tag_scope [0:255];
 
-    // Prefetch the next address whenever the Amber pipeline advances.
-    // A mode change or incorrect prediction causes a new lookup, not a hit.
     wire [31:0] lookup_address = o_fetch_stall ? i_address : i_address_nxt;
     wire [1:0] lookup_set = lookup_address[5:4];
     wire [63:0] way_match;
@@ -98,7 +80,6 @@ module arm3_fetch #(
                           tag_scope[entry_index] == scope_bit &&
                           lookup_address[31:26] == 0;
     end endgenerate
-    // Encode the unique matching way. No serial 64-input priority mux.
     reg [5:0] hit_way;
     integer j;
     always @* begin
@@ -115,14 +96,12 @@ module arm3_fetch #(
     wire lookup_ready = q_valid && q_address == i_address[31:2] && q_scope == scope_bit;
     wire cache_hit = lookup_ready && q_hit;
 
-    // Prefer invalid ways; when the set is full use pseudo-random replacement.
     reg [7:0] random_state;
     wire [63:0] free_way;
     genvar fw;
     generate for (fw=0; fw<64; fw=fw+1) begin: freeways
         assign free_way[fw] = !valid[{i_address[5:4],fw[5:0]}];
     end endgenerate
-    // Balanced six-level first-free encoder instead of a 64-way chain.
     wire v5 = !(|free_way[31:0]);
     wire [31:0] free32 = v5 ? free_way[63:32] : free_way[31:0];
     wire v4 = !(|free32[15:0]);
@@ -157,11 +136,6 @@ module arm3_fetch #(
                      (state == BUS && (i_wb_ack || i_wb_err) &&
                       bus_write && disruptive_write);
 
-    // Use a dedicated Cyclone V memory primitive. Quartus 17 implemented
-    // the previous inferred byte-enabled array in ~32K flip-flops instead
-    // of M10K blocks, making the full core unroutable on the DE10-Nano.
-    // Mixed-port read during write is don't-care: q_valid is false during
-    // every write, so Amber cannot consume the affected RAM output.
     arm3_data_ram cache_data_ram (
         .clk(i_clk), .raddr(read_index), .q(q_data),
         .waddr(data_waddr), .d(data_wdata),
@@ -177,8 +151,6 @@ module arm3_fetch #(
 
     wire hit_ready = state == IDLE && i_address_valid && cacheable_read && cache_hit;
     wire internal_ready = state == IDLE && !i_address_valid;
-    // A completed external access advances on MCLK. Errors are pulsed only
-    // when the CPU consumes the response (not when MEMC first asserts ERR).
     wire retire_bus = state == DONE && m_tick && i_system_rdy && !i_reset;
     wire retire_fast = (hit_ready || internal_ready) && core_tick &&
                        i_system_rdy && !i_reset;
@@ -216,10 +188,6 @@ module arm3_fetch #(
         end else begin
             case (state)
                 IDLE: begin
-                    // Prepare the external access as soon as the address is ready.
-                    // Retirement is still paced by MCLK (8 MHz); waiting for a
-                    // second M tick before launch halves even sequential read
-                    // throughput and starves CPU-side sound buffer rendering.
                     if (i_address_valid && i_system_rdy &&
                         (!cacheable_read || (lookup_ready && !q_hit)) &&
                         (!updateable_write || lookup_ready)) begin
@@ -235,11 +203,6 @@ module arm3_fetch #(
                         fill_index <= {i_address[5:4],victim_way};
                         write_index <= q_index;
                         write_hit <= updateable_write && cache_hit;
-                        // Conservative extra invalidation on physical writes,
-                        // CAM remap and the MEMC configuration register. Pointer
-                        // writes (including sound-buffer swaps) do not change
-                        // the address map, so keep cache contents unless CP15
-                        // explicitly marks the region disruptive.
                         disruptive_write <= i_disruptive_area[i_address[25:21]] ||
                             (i_address[31:26] == 0 &&
                             (i_address[25:24] == 2'b10 ||
@@ -254,7 +217,6 @@ module arm3_fetch #(
                                 random_state[7]^random_state[5]^random_state[4]^random_state[3]};
                         end
                     end else if (retire_fast) begin
-                        // Never carry an abandoned SWP lock into another op.
                         swap_lock <= 0;
                     end
                 end
@@ -281,8 +243,6 @@ module arm3_fetch #(
                         end
                     end
                 end
-                // Drop STB between words: MEMC's existing cache_test needs
-                // an idle cycle to acknowledge a different address.
                 NEXT_WORD: if (m_tick) state <= BUS;
                 DONE: if (retire_bus) state <= IDLE;
             endcase
@@ -291,9 +251,6 @@ module arm3_fetch #(
     end
 endmodule
 
-// 1024 x 32-bit simple dual-port RAM (4 KiB), one-cycle synchronous read.
-// Hardware always instantiates the vendor block explicitly. The optional
-// portable model is used only by the standalone Icarus test suite.
 module arm3_data_ram (
     input clk,
     input [9:0] raddr,
@@ -315,8 +272,6 @@ module arm3_data_ram (
     end
     assign q = q_sim;
 `else
-    // Isolate tristate defaults in the vendor simulation model from the
-    // clock/control outputs of testbenches using Icarus Verilog.
     wire ram_clk = clk;
     wire ram_we = we;
     wire [3:0] ram_byte_en = byte_en;

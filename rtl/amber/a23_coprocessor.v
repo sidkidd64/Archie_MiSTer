@@ -103,8 +103,6 @@ assign o_updateable_area = updateable_area;
 assign o_disruptive_area = disruptive_area;
 assign o_cache_shared = cache_control[1];
 assign o_cache_monitor = cache_control[2];
-// Changing the address-space tagging scheme invalidates existing tags.
-// Allow switching cache enable off and on without invalidating the cache.
 assign o_cache_config_flush = !i_fetch_stall && i_copro_operation == 2'd2 &&
                              i_copro_crn == 4'd2 &&
                              cache_control[1] != i_copro_write_data[1];

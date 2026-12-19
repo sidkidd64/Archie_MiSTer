@@ -152,12 +152,6 @@ end
 
 endmodule
 
-// ARM3 candidate: the FIFO returns a registered byte one audio clock after
-// a read enable. Request the byte at its sample tick and mix it only when
-// rd_valid arrives. The old mixer mixed the previous byte into the current
-// stereo-image slot (rotating voices, especially audible with muted slots).
-// CPU and audio clocks are the same clk_sys on Archie; the VIDC sample rate
-// divider and logarithmic sample/stereo coefficients are kept unchanged.
 module vidc_audio_aligned (
     input             cpu_clk,
     input             cpu_wr,
@@ -179,8 +173,6 @@ module vidc_audio_aligned (
     integer i;
     initial for (i=0;i<8;i=i+1) vidc_sir[i] = 0;
 
-    // 0x60 names channel 7; make the three-bit wrap explicit instead of
-    // letting the array index expression widen 0-1 to an out-of-range value.
     wire [2:0] sir_index = cpu_data[28:26] - 3'd1;
     always @(posedge cpu_clk) if (cpu_wr) begin
         if ({cpu_data[31:29],cpu_data[25:24]} == 5'b01100)
@@ -216,8 +208,6 @@ module vidc_audio_aligned (
         endcase
     end
 
-    // cedev & dev_ak in the FIFO now sees this pulse on the *same* edge as
-    // the divider expires. aud_valid marks the returned byte next cycle.
     assign aud_en = !aud_rst && vidc_sfr[8] && aud_ce && (aud_delay_count == 0);
     reg sample_pending;
     always @(posedge aud_clk) begin
@@ -243,9 +233,6 @@ module vidc_audio_aligned (
                         sum_r <= sum_r + slot_r;
                     end
                 end else begin
-                    // An empty FIFO does not advance its read pointer. Do
-                    // not advance stereo slot either: silence the output
-                    // during the gap and resume at the same slot on refill.
                     aud_left <= 0; aud_right <= 0;
                 end
             end

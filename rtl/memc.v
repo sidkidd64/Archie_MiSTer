@@ -60,7 +60,7 @@ module memc #(parameter ARM3_MODE = 0)
 
 	// vidc interface 
 	input         flybk,
-    output        video_dma_hold_o, // hold new VIDC requests until frame restart is complete
+    output        video_dma_hold_o,
 
 	input         sndrq,
 	output        sndak,
@@ -120,9 +120,6 @@ wire        phycs, tablew, romcs, memcw;
 // burst, but must never discard one that SDRAM has already accepted.
 reg         flybk_d;
 reg         video_frame_reset_pending;
-// A reset/flyback discards the old FIFO contents, not an accepted
-// SDRAM burst. Hold new video/cursor requests until the old ownership
-// has drained and Vinit/Cinit have been reloaded.
 wire video_restart = flybk_d | video_frame_reset_pending;
 wire video_start_allowed = !flybk && (!ARM3_MODE || !video_restart);
 assign video_dma_hold_o = ARM3_MODE && (flybk || video_restart || video_dma_ip);
@@ -158,9 +155,6 @@ reg        cache_valid;
 reg [23:4] cache_addr;
 reg        cache_ack;
 
-// Apply a MEMC register write. In ARM3 mode this runs exactly once at the
-// acknowledgement of the local cycle, rather than as a side effect of a
-// dummy SDRAM cache miss. The legacy call remains at its original location.
 task write_memc_register;
     begin
         case (cpu_address[19:17])
@@ -257,9 +251,6 @@ always @(posedge clkcpu) begin : block
 		// cpu cycle.
 		if (cpu_cyc & cpu_stb) begin
             if (ARM3_MODE && memw) begin
-                // Register writes are local, not reads of physical RAM at 0.
-                // Wait for an in-flight DMA burst to finish before changing
-                // its pointers; acknowledge only once per STB assertion.
                 if (!dma_in_progress && !cpu_load && !cache_test) begin
                     cache_test <= 1;
                     cache_ack <= 1;
@@ -388,8 +379,6 @@ always @(posedge clkcpu) begin : block
             
 		end 
 			
-        // A newly accepted local register command takes precedence over
-        // pointer wrap/reload logic. No active DMA can be interrupted.
         if (ARM3_MODE && cpu_cyc && cpu_stb && memw &&
             !dma_in_progress && !cpu_load && !cache_test)
             write_memc_register;
@@ -424,9 +413,6 @@ wire   address_valid = (logcs & table_valid) | rom_low_cs| ioc_cs | memw | table
 wire   err           = ~address_valid;
 
 assign cpu_ack       = (mem_we_o ? mem_ack_i : cache_ack) & ~err;
-// In the ARM3 path an invalid address must terminate the CPU bus cycle.
- // The legacy implementation waited for SDRAM ACK while also suppressing
- // SDRAM CYC on errors, which can never complete an invalid access.
 assign cpu_err       = ARM3_MODE ? (cpu_cyc & cpu_stb & err) :
                                    (cpu_load ? mem_ack_i & err : 1'b0);
 assign cpu_dout      = cache_data[caddr[3:2]];

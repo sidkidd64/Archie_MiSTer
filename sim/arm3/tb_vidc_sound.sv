@@ -1,6 +1,4 @@
 `timescale 1ns/1ps
-// Real VIDC DMA FIFO -> mixer: distinct byte/voice, every stereo position,
-// signed samples, sample cadence and pause/restart of a DMA burst.
 module tb_vidc_sound;
     reg clk=0; always #5 clk=~clk;
     reg rst=1, wr=0, ce=0;
@@ -30,8 +28,6 @@ module tb_vidc_sound;
             if(ak) words=words+1;
         end
     end
-    // Independent slot/data scoreboard. At each valid byte the mixer's
-    // current voice must match its position in the DMA byte stream.
     integer byte_no=0, last_read_tick=-1;
     always @(posedge clk) begin
         cycles<=cycles+1;
@@ -60,7 +56,6 @@ module tb_vidc_sound;
             limit=dma_limit; allow_dma=1;
             repeat(6) @(negedge clk);
             for(k=0;k<8;k=k+1) write_reg(32'h60000000 | (((k+1)%8)<<26) | (k==voice?pan:0));
-            // Four audio enables per sample slot; enables are eight clocks apart.
             write_reg(32'hc0000103);
             @(negedge clk); rst=0;
         end
@@ -73,12 +68,10 @@ module tb_vidc_sound;
         end
     endtask
     initial begin
-        // Every voice, including channel 7 (stereo register address 0x60).
         for(j=0;j<8;j=j+1) begin
             setup(j,1,8'he0,-1); compare_frame(16'h07f0,0);
             setup(j,7,8'he1,-1); compare_frame(0,-16'sd2032);
         end
-        // All seven documented stereo-image positions, positive and negative.
         for(p=1;p<=7;p=p+1) begin
             case(p)
                 1: begin expected_l=2032; expected_r=0; end
@@ -92,8 +85,6 @@ module tb_vidc_sound;
             setup(3,p,8'he0,-1); compare_frame(expected_l,expected_r);
             setup(3,p,8'he1,-1); compare_frame(-expected_l,-expected_r);
         end
-        // Pause after the first 32-bit word (half an 8-voice frame).
-        // Channel 4 must not rotate during empty reads, and resume correctly.
         setup(0,1,8'he0,1);
         wait(byte_no==4); repeat(200) @(negedge clk);
         if(byte_no!=4 || mix.channel!=4 || left!==0 || right!==0)
