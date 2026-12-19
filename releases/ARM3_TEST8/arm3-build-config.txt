@@ -1,0 +1,2 @@
+timing_driven_synthesis=true
+set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS ON
