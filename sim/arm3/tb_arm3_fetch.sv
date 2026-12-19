@@ -120,7 +120,13 @@ module tb_arm3_fetch;
         @(negedge clk); flush=1;
         @(negedge clk); flush=0;
     endtask
+    function automatic [31:0] stream_address(input integer n);
+        // Every step changes bank; tags and word offsets also change.
+        stream_address=32'h1000+((n*17)%64)*64+(n%4)*16+((n/4)%4)*4;
+    endfunction
     integer i, old_reads, old_writes, fc, mc, retire_count;
+    integer bank, word_no, stream_no, mask, victim;
+    reg [31:0] test_addr;
     reg [31:0] d;
     initial begin
         for(i=0;i<4096;i=i+1) mem[i]=32'hcafe0000+i;
@@ -258,10 +264,75 @@ module tb_arm3_fetch;
         access(32'h400,1,32'hdeaddead,4'hf,0,1,d);
         error_enable=0;
         rd(32'h400,mem['h100],0);
-        // Fill all 64 ways of a set (lines separated by 64 bytes).
+        // Fill all 256 lines (four banks, each 64 ways); neighboring
+        // banks deliberately contain the same VA[25:6] tags with distinct
+        // data. Read every word to catch a bank/way/word-select mismatch.
         flush_cache();
-        for(i=0;i<64;i=i+1) rd(32'h1000+i*64, mem[(32'h1000+i*64)>>2],4);
-        for(i=0;i<64;i=i+1) rd(32'h1000+i*64, mem[(32'h1000+i*64)>>2],0);
+        for(bank=0;bank<4;bank=bank+1)
+            for(i=0;i<64;i=i+1) begin
+                test_addr=32'h1000+i*64+bank*16;
+                rd(test_addr,mem[test_addr>>2],4);
+            end
+        for(i=0;i<64;i=i+1)
+            for(bank=0;bank<4;bank=bank+1)
+                for(word_no=0;word_no<4;word_no=word_no+1) begin
+                    test_addr=32'h1000+i*64+bank*16+word_no*4;
+                    rd(test_addr,mem[test_addr>>2],0);
+                end
+        // Exercise all write-through byte masks in all four data banks.
+        // Each update must leave the corresponding way of the other
+        // banks intact and must never allocate a new line.
+        for(mask=0;mask<16;mask=mask+1) begin
+            for(bank=0;bank<4;bank=bank+1) begin
+                test_addr=32'h1000+mask*64+bank*16+(mask%4)*4;
+                wr(test_addr,32'h12340000+mask*256+bank,mask[3:0]);
+            end
+            for(bank=0;bank<4;bank=bank+1) begin
+                test_addr=32'h1000+mask*64+bank*16+(mask%4)*4;
+                rd(test_addr,mem[test_addr>>2],0);
+            end
+        end
+        // Full-speed lookahead across all four banks and high-tag changes.
+        // Retire exactly 250 cache hits on the 250 F ticks of 420 clocks.
+        @(negedge clk);
+        stream_no=0; addr=stream_address(stream_no);
+        addr_next=stream_address(stream_no+1); valid=1;
+        old_reads=reads;
+        repeat(5) begin
+            @(posedge clk);
+            if(!stall) begin
+                check(read_data===mem[addr[13:2]],"bank warmup mismatch");
+                stream_no++;
+                @(negedge clk); addr=stream_address(stream_no); addr_next=stream_address(stream_no+1);
+            end else @(negedge clk);
+        end
+        retire_count=0; fc=0;
+        repeat(420) begin
+            @(posedge clk);
+            if(dut.f_tick) fc++;
+            if(!stall) begin
+                retire_count++;
+                check(read_data===mem[addr[13:2]],"cross-bank lookahead mismatch");
+                stream_no++;
+                @(negedge clk); addr=stream_address(stream_no); addr_next=stream_address(stream_no+1);
+            end else @(negedge clk);
+        end
+        valid=0;
+        check(retire_count==250 && fc==250 && reads==old_reads,
+              "banked cache must retain all 25/42 FCLK hit cycles");
+        $display("BANKED_STREAM: %0d cache hits per 420 clocks across all four banks",retire_count);
+
+        // A replacement in bank 0 must not disturb another bank with the
+        // same way index. The first-free fill above gives way i = tag i.
+        victim=dut.random_state[5:0];
+        rd(32'h2000,mem['h800],4);
+        rd(32'h2000,mem['h800],0);
+        for(i=0;i<64;i=i+1)
+            for(bank=0;bank<4;bank=bank+1)
+                if(bank!=0 || i!=victim) begin
+                    test_addr=32'h1000+i*64+bank*16;
+                    rd(test_addr,mem[test_addr>>2],0);
+                end
         // Reset invalidates all ways.
         @(negedge clk); reset=1;
         repeat(3) @(negedge clk);

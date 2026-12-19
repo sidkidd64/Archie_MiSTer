@@ -88,32 +88,51 @@ module arm3_fetch #(
     // Prefetch the next address whenever the Amber pipeline advances.
     // A mode change or incorrect prediction causes a new lookup, not a hit.
     wire [31:0] lookup_address = o_fetch_stall ? i_address : i_address_nxt;
-    wire [1:0] lookup_set = lookup_address[5:4];
-    wire [63:0] way_match;
-    genvar w;
-    generate for (w=0; w<64; w=w+1) begin: cam
-        wire [7:0] entry_index = {lookup_set,w[5:0]};
-        assign way_match[w] = valid[entry_index] &&
-                          tag[entry_index] == lookup_address[25:6] &&
-                          tag_scope[entry_index] == scope_bit &&
-                          lookup_address[31:26] == 0;
-    end endgenerate
-    // Encode the unique matching way. No serial 64-input priority mux.
-    reg [5:0] hit_way;
-    integer j;
-    always @* begin
-        hit_way = 0;
-        for (j=0; j<64; j=j+1)
-            if (way_match[j]) hit_way = hit_way | j[5:0];
-    end
-    wire [7:0] lookup_index = {lookup_set, hit_way};
-    wire [9:0] read_index = {lookup_index, lookup_address[3:2]};
-    wire [31:0] q_data;
+    // TEST5's critical path ran from Amber's ALU/address generation
+    // through the late set select (over 1400 loads), a 4:1 tag mux,
+    // comparison and way encoding to the M10K address. Keep all four
+    // sets physically independent: compare and encode each bank in
+    // parallel, read its own M10K, then select the registered bank output.
+    // The logical 4 KiB, 4 sets x 64 ways, one-cycle hit path is unchanged.
+    wire [5:0] bank_hit_way [0:3];
+    wire [3:0] bank_hit;
+    wire [31:0] bank_data [0:3];
+    reg [5:0] q_bank_way [0:3];
+    reg [3:0] q_bank_hit;
     reg [29:0] q_address;
-    reg q_scope, q_valid, q_hit;
-    reg [7:0] q_index;
+    reg q_scope, q_valid;
+    wire [1:0] q_set = q_address[3:2]; // original VA[5:4]
+    wire [31:0] q_data = bank_data[q_set];
+    wire [7:0] q_index = {q_set, q_bank_way[q_set]};
+    wire q_hit = q_address[29:24] == 0 && q_bank_hit[q_set];
     wire lookup_ready = q_valid && q_address == i_address[31:2] && q_scope == scope_bit;
     wire cache_hit = lookup_ready && q_hit;
+
+    genvar bank, w;
+    generate for (bank=0; bank<4; bank=bank+1) begin: cam_bank
+        wire [63:0] way_match;
+        for (w=0; w<64; w=w+1) begin: cam_way
+            localparam ENTRY = bank*64+w;
+            // Each tag is statically addressed. No late 4:1 tag mux.
+            assign way_match[w] = valid[ENTRY] &&
+                                 tag[ENTRY] == lookup_address[25:6] &&
+                                 tag_scope[ENTRY] == scope_bit;
+        end
+        assign bank_hit[bank] = |way_match;
+        // Six balanced OR reductions encode the unique hit within a bank.
+        assign bank_hit_way[bank] = {
+            |way_match[63:32],
+            |(way_match & 64'hffff0000ffff0000),
+            |(way_match & 64'hff00ff00ff00ff00),
+            |(way_match & 64'hf0f0f0f0f0f0f0f0),
+            |(way_match & 64'hcccccccccccccccc),
+            |(way_match & 64'haaaaaaaaaaaaaaaa)
+        };
+        always @(posedge i_clk) begin
+            q_bank_way[bank] <= bank_hit_way[bank];
+            q_bank_hit[bank] <= bank_hit[bank];
+        end
+    end endgenerate
 
     // Prefer invalid ways; when the set is full use pseudo-random replacement.
     reg [7:0] random_state;
@@ -157,21 +176,24 @@ module arm3_fetch #(
                      (state == BUS && (i_wb_ack || i_wb_err) &&
                       bus_write && disruptive_write);
 
-    // Use a dedicated Cyclone V memory primitive. Quartus 17 implemented
-    // the previous inferred byte-enabled array in ~32K flip-flops instead
-    // of M10K blocks, making the full core unroutable on the DE10-Nano.
-    // Mixed-port read during write is don't-care: q_valid is false during
-    // every write, so Amber cannot consume the affected RAM output.
-    arm3_data_ram cache_data_ram (
-        .clk(i_clk), .raddr(read_index), .q(q_data),
-        .waddr(data_waddr), .d(data_wdata),
-        .we(data_we && !i_reset), .byte_en(data_wsel)
-    );
+    // Each physical data bank is 64 ways x 4 words = 256 x 32 bits.
+    // Only the addressed bank is written; all four are read speculatively,
+    // so the late VA[5:4] never participates in an M10K read address.
+    // All four responses and the bank select are captured on the same
+    // clock edge. Mixed-port read during write is don't-care: q_valid
+    // is false during every write, as in the previous implementation.
+    genvar db;
+    generate for (db=0; db<4; db=db+1) begin: data_bank
+        arm3_data_ram #(.ADDR_WIDTH(8)) cache_data_ram (
+            .clk(i_clk), .raddr({bank_hit_way[db], lookup_address[3:2]}),
+            .q(bank_data[db]), .waddr(data_waddr[7:0]), .d(data_wdata),
+            .we(data_we && !i_reset && data_waddr[9:8] == db[1:0]),
+            .byte_en(data_wsel)
+        );
+    end endgenerate
     always @(posedge i_clk) begin
         q_address <= lookup_address[31:2];
         q_scope <= scope_bit;
-        q_index <= lookup_index;
-        q_hit <= |way_match;
         q_valid <= !i_reset && !flush_all && !data_we;
     end
 
@@ -291,20 +313,22 @@ module arm3_fetch #(
     end
 endmodule
 
-// 1024 x 32-bit simple dual-port RAM (4 KiB), one-cycle synchronous read.
+// Parameterized 32-bit simple dual-port RAM, one-cycle synchronous read.
+// Default 1024 words retains the standalone RAM regression; cache banks
+// instantiate 256 words each.
 // Hardware always instantiates the vendor block explicitly. The optional
 // portable model is used only by the standalone Icarus test suite.
-module arm3_data_ram (
+module arm3_data_ram #(parameter ADDR_WIDTH = 10) (
     input clk,
-    input [9:0] raddr,
+    input [ADDR_WIDTH-1:0] raddr,
     output [31:0] q,
-    input [9:0] waddr,
+    input [ADDR_WIDTH-1:0] waddr,
     input [31:0] d,
     input we,
     input [3:0] byte_en
 );
 `ifdef ARM3_PORTABLE_SIM
-    reg [31:0] data_ram [0:1023];
+    reg [31:0] data_ram [0:(1<<ADDR_WIDTH)-1];
     reg [31:0] q_sim;
     integer b;
     always @(posedge clk) begin
@@ -325,8 +349,8 @@ module arm3_data_ram (
         .intended_device_family("Cyclone V"),
         .ram_block_type("M10K"),
         .lpm_type("altsyncram"),
-        .width_a(32), .widthad_a(10), .numwords_a(1024),
-        .width_b(32), .widthad_b(10), .numwords_b(1024),
+        .width_a(32), .widthad_a(ADDR_WIDTH), .numwords_a(1<<ADDR_WIDTH),
+        .width_b(32), .widthad_b(ADDR_WIDTH), .numwords_b(1<<ADDR_WIDTH),
         .width_byteena_a(4), .width_byteena_b(1), .byte_size(8),
         .address_reg_b("CLOCK0"), .rdcontrol_reg_b("CLOCK0"),
         .outdata_reg_b("UNREGISTERED"),
