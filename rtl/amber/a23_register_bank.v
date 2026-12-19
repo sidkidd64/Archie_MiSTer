@@ -51,7 +51,6 @@ input       [1:0]           i_mode_idec,            // user, supervisor, irq_ide
                                                     // Used for register writes
 input       [1:0]           i_mode_exec,            // 1 periods delayed from i_mode_idec
                                                     // Used for register reads
-input       [3:0]           i_mode_exec_oh,
 input       [3:0]           i_mode_rds_exec,        // Use one-hot version specifically for rds, 
                                                     // includes i_user_mode_regs_store
 input                       i_user_mode_regs_load,
@@ -108,6 +107,13 @@ wire  [31:0] r4_out;
 wire  [31:0] r5_out;
 wire  [31:0] r6_out;
 wire  [31:0] r7_out;
+wire  [31:0] r8_out;
+wire  [31:0] r9_out;
+wire  [31:0] r10_out;
+wire  [31:0] r11_out;
+wire  [31:0] r12_out;
+wire  [31:0] r13_out;
+wire  [31:0] r14_out;
 wire  [31:0] r15_out_rm;
 wire  [31:0] r15_out_rm_nxt;
 wire  [31:0] r15_out_rn;
@@ -137,6 +143,10 @@ reg  [31:0] r12_firq = 32'hdead_beef;
 reg  [31:0] r13_firq = 32'hdead_beef;
 reg  [31:0] r14_firq = 32'hdead_beef;
 
+wire        usr_exec;
+wire        svc_exec;
+wire        irq_exec;
+wire        firq_exec;
 
 wire        usr_idec;
 wire        svc_idec;
@@ -151,6 +161,11 @@ assign irq_idec  = !i_user_mode_regs_load && i_mode_idec == IRQ;
 // pre-encoded in decode stage to speed up long path
 assign firq_idec = i_firq_not_user_mode;
 
+    // Read Enables from stage 1 (fetch)
+assign usr_exec  = i_mode_exec == USR;
+assign svc_exec  = i_mode_exec == SVC;
+assign irq_exec  = i_mode_exec == IRQ;
+assign firq_exec = i_mode_exec == FIRQ;
 
 
 // ========================================================
@@ -237,6 +252,23 @@ assign r5_out = r5;
 assign r6_out = r6;
 assign r7_out = r7;
 
+assign r8_out  = firq_exec ? r8_firq  : r8;
+assign r9_out  = firq_exec ? r9_firq  : r9;
+assign r10_out = firq_exec ? r10_firq : r10;
+assign r11_out = firq_exec ? r11_firq : r11;
+assign r12_out = firq_exec ? r12_firq : r12;
+
+assign r13_out = usr_exec ? r13      :
+                 svc_exec ? r13_svc  :
+                 irq_exec ? r13_irq  :
+                          r13_firq ;
+                       
+assign r14_out = usr_exec ? r14      :
+                 svc_exec ? r14_svc  :
+                 irq_exec ? r14_irq  :
+                          r14_firq ;
+ 
+
 assign r15_out_rm     = { i_status_bits_flags, 
                           i_status_bits_irq_mask, 
                           i_status_bits_firq_mask, 
@@ -277,33 +309,22 @@ assign o_pc = r15_out_rn;
 // ========================================================
 // Rm Selector
 // ========================================================
-assign o_rm = ({32{i_rm_sel == 4'd0}} & r0)
-              | ({32{i_rm_sel == 4'd1}} & r1)
-              | ({32{i_rm_sel == 4'd2}} & r2)
-              | ({32{i_rm_sel == 4'd3}} & r3)
-              | ({32{i_rm_sel == 4'd4}} & r4)
-              | ({32{i_rm_sel == 4'd5}} & r5)
-              | ({32{i_rm_sel == 4'd6}} & r6)
-              | ({32{i_rm_sel == 4'd7}} & r7)
-              | ({32{i_rm_sel == 4'd8 && !i_mode_exec_oh[OH_FIRQ]}} & r8)
-              | ({32{i_rm_sel == 4'd8 && i_mode_exec_oh[OH_FIRQ]}} & r8_firq)
-              | ({32{i_rm_sel == 4'd9 && !i_mode_exec_oh[OH_FIRQ]}} & r9)
-              | ({32{i_rm_sel == 4'd9 && i_mode_exec_oh[OH_FIRQ]}} & r9_firq)
-              | ({32{i_rm_sel == 4'd10 && !i_mode_exec_oh[OH_FIRQ]}} & r10)
-              | ({32{i_rm_sel == 4'd10 && i_mode_exec_oh[OH_FIRQ]}} & r10_firq)
-              | ({32{i_rm_sel == 4'd11 && !i_mode_exec_oh[OH_FIRQ]}} & r11)
-              | ({32{i_rm_sel == 4'd11 && i_mode_exec_oh[OH_FIRQ]}} & r11_firq)
-              | ({32{i_rm_sel == 4'd12 && !i_mode_exec_oh[OH_FIRQ]}} & r12)
-              | ({32{i_rm_sel == 4'd12 && i_mode_exec_oh[OH_FIRQ]}} & r12_firq)
-              | ({32{i_rm_sel == 4'd13 && i_mode_exec_oh[OH_USR]}} & r13)
-              | ({32{i_rm_sel == 4'd13 && i_mode_exec_oh[OH_SVC]}} & r13_svc)
-              | ({32{i_rm_sel == 4'd13 && i_mode_exec_oh[OH_IRQ]}} & r13_irq)
-              | ({32{i_rm_sel == 4'd13 && i_mode_exec_oh[OH_FIRQ]}} & r13_firq)
-              | ({32{i_rm_sel == 4'd14 && i_mode_exec_oh[OH_USR]}} & r14)
-              | ({32{i_rm_sel == 4'd14 && i_mode_exec_oh[OH_SVC]}} & r14_svc)
-              | ({32{i_rm_sel == 4'd14 && i_mode_exec_oh[OH_IRQ]}} & r14_irq)
-              | ({32{i_rm_sel == 4'd14 && i_mode_exec_oh[OH_FIRQ]}} & r14_firq)
-              | ({32{i_rm_sel == 4'd15}} & r15_out_rm);
+assign o_rm = i_rm_sel == 4'd0  ? r0_out  :
+              i_rm_sel == 4'd1  ? r1_out  : 
+              i_rm_sel == 4'd2  ? r2_out  : 
+              i_rm_sel == 4'd3  ? r3_out  : 
+              i_rm_sel == 4'd4  ? r4_out  : 
+              i_rm_sel == 4'd5  ? r5_out  : 
+              i_rm_sel == 4'd6  ? r6_out  : 
+              i_rm_sel == 4'd7  ? r7_out  : 
+              i_rm_sel == 4'd8  ? r8_out  : 
+              i_rm_sel == 4'd9  ? r9_out  : 
+              i_rm_sel == 4'd10 ? r10_out : 
+              i_rm_sel == 4'd11 ? r11_out : 
+              i_rm_sel == 4'd12 ? r12_out : 
+              i_rm_sel == 4'd13 ? r13_out : 
+              i_rm_sel == 4'd14 ? r14_out : 
+                                  r15_out_rm ; 
 
 
 
@@ -360,33 +381,22 @@ always @*
 // ========================================================
 // Rn Selector
 // ========================================================
-assign o_rn = ({32{i_rn_sel == 4'd0}} & r0)
-              | ({32{i_rn_sel == 4'd1}} & r1)
-              | ({32{i_rn_sel == 4'd2}} & r2)
-              | ({32{i_rn_sel == 4'd3}} & r3)
-              | ({32{i_rn_sel == 4'd4}} & r4)
-              | ({32{i_rn_sel == 4'd5}} & r5)
-              | ({32{i_rn_sel == 4'd6}} & r6)
-              | ({32{i_rn_sel == 4'd7}} & r7)
-              | ({32{i_rn_sel == 4'd8 && !i_mode_exec_oh[OH_FIRQ]}} & r8)
-              | ({32{i_rn_sel == 4'd8 && i_mode_exec_oh[OH_FIRQ]}} & r8_firq)
-              | ({32{i_rn_sel == 4'd9 && !i_mode_exec_oh[OH_FIRQ]}} & r9)
-              | ({32{i_rn_sel == 4'd9 && i_mode_exec_oh[OH_FIRQ]}} & r9_firq)
-              | ({32{i_rn_sel == 4'd10 && !i_mode_exec_oh[OH_FIRQ]}} & r10)
-              | ({32{i_rn_sel == 4'd10 && i_mode_exec_oh[OH_FIRQ]}} & r10_firq)
-              | ({32{i_rn_sel == 4'd11 && !i_mode_exec_oh[OH_FIRQ]}} & r11)
-              | ({32{i_rn_sel == 4'd11 && i_mode_exec_oh[OH_FIRQ]}} & r11_firq)
-              | ({32{i_rn_sel == 4'd12 && !i_mode_exec_oh[OH_FIRQ]}} & r12)
-              | ({32{i_rn_sel == 4'd12 && i_mode_exec_oh[OH_FIRQ]}} & r12_firq)
-              | ({32{i_rn_sel == 4'd13 && i_mode_exec_oh[OH_USR]}} & r13)
-              | ({32{i_rn_sel == 4'd13 && i_mode_exec_oh[OH_SVC]}} & r13_svc)
-              | ({32{i_rn_sel == 4'd13 && i_mode_exec_oh[OH_IRQ]}} & r13_irq)
-              | ({32{i_rn_sel == 4'd13 && i_mode_exec_oh[OH_FIRQ]}} & r13_firq)
-              | ({32{i_rn_sel == 4'd14 && i_mode_exec_oh[OH_USR]}} & r14)
-              | ({32{i_rn_sel == 4'd14 && i_mode_exec_oh[OH_SVC]}} & r14_svc)
-              | ({32{i_rn_sel == 4'd14 && i_mode_exec_oh[OH_IRQ]}} & r14_irq)
-              | ({32{i_rn_sel == 4'd14 && i_mode_exec_oh[OH_FIRQ]}} & r14_firq)
-              | ({32{i_rn_sel == 4'd15}} & r15_out_rn);
+assign o_rn = i_rn_sel == 4'd0  ? r0_out  :
+              i_rn_sel == 4'd1  ? r1_out  : 
+              i_rn_sel == 4'd2  ? r2_out  : 
+              i_rn_sel == 4'd3  ? r3_out  : 
+              i_rn_sel == 4'd4  ? r4_out  : 
+              i_rn_sel == 4'd5  ? r5_out  : 
+              i_rn_sel == 4'd6  ? r6_out  : 
+              i_rn_sel == 4'd7  ? r7_out  : 
+              i_rn_sel == 4'd8  ? r8_out  : 
+              i_rn_sel == 4'd9  ? r9_out  : 
+              i_rn_sel == 4'd10 ? r10_out : 
+              i_rn_sel == 4'd11 ? r11_out : 
+              i_rn_sel == 4'd12 ? r12_out : 
+              i_rn_sel == 4'd13 ? r13_out : 
+              i_rn_sel == 4'd14 ? r14_out : 
+                                  r15_out_rn ; 
 
 
 // synthesis translate_off

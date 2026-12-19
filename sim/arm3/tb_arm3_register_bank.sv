@@ -27,9 +27,6 @@ module tb_arm3_register_bank;
     a23_register_bank dut(
         .i_clk(clk),.i_reset(reset),.i_fetch_stall(stall),
         .i_mode_idec(write_mode),.i_mode_exec(mode),
-`ifndef BASELINE
-        .i_mode_exec_oh(onehot(mode)),
-`endif
         .i_mode_rds_exec(onehot(user_store ? 2'b00 : mode)),
         .i_user_mode_regs_load(user_load),
         .i_firq_not_user_mode(!user_load && write_mode==1),

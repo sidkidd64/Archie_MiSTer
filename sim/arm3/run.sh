@@ -25,6 +25,9 @@ fi
 "$iv" "${args[@]}" -g2012 -Irtl/amber -s tb_arm3_register_bank -o "$work/register_bank" \
     rtl/amber/a23_register_bank.v sim/arm3/{cpu_export_stub.v,tb_arm3_register_bank.sv}
 "$vvp" "$work/register_bank"
+"$iv" "${args[@]}" -g2012 -Irtl/amber -s tb_arm3_mtrans_address -o "$work/mtrans_address" \
+    rtl/amber/a23_execute.v sim/arm3/tb_arm3_mtrans_address.sv
+"$vvp" "$work/mtrans_address"
 "$iv" "${args[@]}" -g2012 -Irtl/amber -s tb_arm3_core -o "$work/core" \
     rtl/amber/{a23_core,a23_decode,a23_execute,a23_register_bank,a23_multiply,a23_alu,a23_barrel_shift,a23_coprocessor,arm3_fetch}.v \
     rtl/{memc,memc_translator}.v sim/arm3/{cpu_export_stub.v,tb_arm3_core.sv}

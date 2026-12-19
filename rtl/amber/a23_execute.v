@@ -43,7 +43,7 @@
 
 `include "a23_config_defines.v"
 
-module a23_execute (
+module a23_execute #(parameter ARM3_MODE = 0) (
 
 input                       i_clk,
 input                       i_reset,
@@ -84,6 +84,7 @@ input      [1:0]            i_status_bits_mode,
 input                       i_status_bits_irq_mask,
 input                       i_status_bits_firq_mask,
 input      [31:0]           i_imm32,
+input       [4:0]           i_mtrans_da_words,
 input      [4:0]            i_imm_shift_amount,
 input                       i_shift_imm_zero,
 input      [3:0]            i_condition,
@@ -159,7 +160,6 @@ reg  [3:0]          status_bits_flags = 'd0;
 wire [1:0]          status_bits_mode_nxt;
 wire [1:0]          status_bits_mode_nr;
 reg  [1:0]          status_bits_mode = SVC;
-reg  [3:0]          status_bits_mode_oh = 4'b1000;
                     // raw rs select
 wire [1:0]          status_bits_mode_rds_nxt;
 wire [1:0]          status_bits_mode_rds_nr;
@@ -269,7 +269,15 @@ assign status_bits_firq_mask_nxt = i_status_bits_sel == 3'd0 ? i_status_bits_fir
 assign pc_plus4      = pc        + 32'd4;
 assign pc_minus4     = pc        - 32'd4;
 assign address_plus4 = o_address + 32'd4;
-assign alu_plus4     = alu_out   + 32'd4;
+generate if (ARM3_MODE) begin: arm3_mtrans
+    arm3_mtrans_address address_calc (
+        .i_base(rn),
+        .i_offset_words(i_mtrans_da_words),
+        .o_address(alu_plus4)
+    );
+end else begin: arm2_mtrans
+    assign alu_plus4 = alu_out + 32'd4;
+end endgenerate
 assign rn_plus4      = rn        + 32'd4;
 
 // ========================================================
@@ -485,8 +493,6 @@ begin
      
         status_bits_flags       <= status_bits_flags_update       ? status_bits_flags_nxt        : status_bits_flags;
         status_bits_mode        <=  status_bits_mode_nr;
-        if (status_bits_mode_update)
-            status_bits_mode_oh <= oh_status_bits_mode(status_bits_mode_nxt);
         status_bits_mode_rds_oh <= status_bits_mode_rds_oh_update ? status_bits_mode_rds_oh_nxt  : status_bits_mode_rds_oh;
         status_bits_mode_rds    <= status_bits_mode_rds_nr;
         status_bits_irq_mask    <= status_bits_irq_mask_update    ? status_bits_irq_mask_nxt     : status_bits_irq_mask;
@@ -566,7 +572,6 @@ a23_register_bank u_register_bank(
     .i_reg                   ( reg_write_nxt             ),
     .i_mode_idec             ( i_status_bits_mode        ),
     .i_mode_exec             ( status_bits_mode          ),
-    .i_mode_exec_oh          ( status_bits_mode_oh       ),
 
     .i_status_bits_flags     ( status_bits_flags         ),
     .i_status_bits_irq_mask  ( status_bits_irq_mask      ),
@@ -650,4 +655,11 @@ assign  xMODE  =  status_bits_mode == SVC  ? "SVC"  :
 
 endmodule
 
-
+module arm3_mtrans_address (
+    input  [31:0] i_base,
+    input  [4:0]  i_offset_words,
+    output [31:0] o_address
+);
+    wire [29:0] word_address = i_base[31:2] + {{25{i_offset_words[4]}},i_offset_words};
+    assign o_address = {word_address,i_base[1:0]};
+endmodule

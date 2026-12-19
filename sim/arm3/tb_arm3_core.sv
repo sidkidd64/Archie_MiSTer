@@ -20,14 +20,17 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
         .o_wb_dat(cpu_wdata),.o_wb_cyc(cyc),.o_wb_stb(stb),
         .i_wb_ack(ack),.i_wb_err(err),.o_wb_tga(spvmd)
     );
+    integer mtrans_da_checks=0, mtrans_da_cached=0, mtrans_da_uncached=0;
     always @(negedge clk)
-        if (!reset) begin
-            case (cpu.u_execute.status_bits_mode)
-                2'd0: if (cpu.u_execute.status_bits_mode_oh !== 4'b0001) $fatal(1,"USR mode encoding");
-                2'd1: if (cpu.u_execute.status_bits_mode_oh !== 4'b0100) $fatal(1,"FIQ mode encoding");
-                2'd2: if (cpu.u_execute.status_bits_mode_oh !== 4'b0010) $fatal(1,"IRQ mode encoding");
-                2'd3: if (cpu.u_execute.status_bits_mode_oh !== 4'b1000) $fatal(1,"SVC mode encoding");
-            endcase
+        if (!reset && !cpu.fetch_stall && cpu.u_execute.execute &&
+            cpu.u_execute.i_address_sel==4'd6) begin
+            if (cpu.u_execute.o_address_nxt !== cpu.u_execute.alu_out + 32'd4)
+                $fatal(1,"MTRANS DA address mismatch next=%h legacy=%h",cpu.u_execute.o_address_nxt,cpu.u_execute.alu_out+32'd4);
+            if (cpu.u_execute.o_address_nxt !== 32'h178 || cpu.u_execute.alu_out !== 32'h174)
+                $fatal(1,"MTRANS DA first address/base writeback mismatch");
+            if (cpu.cache_enable) mtrans_da_cached=mtrans_da_cached+1;
+            else mtrans_da_uncached=mtrans_da_uncached+1;
+            mtrans_da_checks=mtrans_da_checks+1;
         end
     memc #(.ARM3_MODE(1)) memc_dut (
         .clkcpu(clk),.rst_i(reset),.rom_overlay_o(overlay),
@@ -152,9 +155,10 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
         rom[25]=32'hee010f10;
         rom[26]=32'he593a000;
         rom[27]=32'he5830004;
-        rom[28]=32'he3a03401;
-        rom[29]=32'he5934000;
-        rom[30]=32'heafffffe;
+        rom[28]=32'heb000038;
+        rom[29]=32'he3a03401;
+        rom[30]=32'he5934000;
+        rom[31]=32'heafffffe;
         ram[4]=32'he59ff000;
         ram[6]=32'h03800080;
         rom[32]=32'he3a0c07d;
@@ -174,8 +178,22 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
         rom[58]=32'h036a0084;
         rom[59]=32'h036c0000;
         rom[60]=32'h036e0800;
-        rom[61]=32'he3a03c01;
-        rom[62]=32'he1a0f00e;
+        rom[61]=32'hea000009;
+        rom[72]=32'he3a03d06;
+        rom[73]=32'he3a01011;
+        rom[74]=32'he3a04044;
+        rom[75]=32'he3a09099;
+        rom[76]=32'he8230212;
+        rom[77]=32'he283300c;
+        rom[78]=32'he3a01000;
+        rom[79]=32'he3a04000;
+        rom[80]=32'he3a09000;
+        rom[81]=32'he8330212;
+        rom[82]=32'he1a0b003;
+        rom[83]=32'he3a03c01;
+        rom[84]=32'he1a0f00e;
+        rom[86]=32'hee020f10;
+        rom[87]=32'heaffffef;
         for(i=0;i<8;i=i+1) ram[128+i]=32'h76543210+i;
         repeat(5) @(negedge clk);
         wait(ram_ready===1'b1);
@@ -202,10 +220,18 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
                    cpu.u_execute.u_register_bank.r2,cpu.u_execute.u_register_bank.r5,
                    cpu.u_execute.u_register_bank.r6,cpu.u_execute.u_register_bank.r7,
                    cpu.u_execute.u_register_bank.r8,cpu.u_execute.u_register_bank.r10,result64);
+        if(mtrans_da_checks!=4 || mtrans_da_cached!=2 || mtrans_da_uncached!=2 ||
+           cpu.u_execute.u_register_bank.r11!==32'h174 || cpu.u_execute.u_register_bank.r1!==32'h11 ||
+           cpu.u_execute.u_register_bank.r4!==32'h44 ||
+           cpu.u_execute.u_register_bank.r9!==32'h99)
+            $fatal(1,"MTRANS DA regression: checks=%d cached=%d uncached=%d r11=%h r1=%h r4=%h r9=%h",mtrans_da_checks,mtrans_da_cached,mtrans_da_uncached,cpu.u_execute.u_register_bank.r11,
+                   cpu.u_execute.u_register_bank.r1,cpu.u_execute.u_register_bank.r4,
+                   cpu.u_execute.u_register_bank.r9);
         if(hit_count==0 || fill_count==0) $fatal(1,"CPU didn't exercise both cache hits and fills");
         if(video_words!=4) $fatal(1,"DMA burst did not complete exactly four words: %0d",video_words);
         $display("PASS Amber + ARM3 + MEMC (real SDRAM=%0d): hits=%0d fill words=%0d SDRAM read words=%0d writes=%0d video DMA words=%0d sound DMA words=%0d",
                  REAL_SDRAM, hit_count, fill_count,bus_reads,bus_writes,video_words,sound_words);
+        $display("PASS CPU MTRANS DA: %0d executed block transfers, cache on and off",mtrans_da_checks);
         $finish;
     end
     initial begin

@@ -97,6 +97,7 @@ wire                      status_bits_irq_mask_wen;
 wire                      status_bits_firq_mask_wen;       
 wire     [31:0]           execute_status_bits;
                  
+wire     [4:0]            mtrans_da_words;
 wire     [31:0]           imm32;                   
 wire     [4:0]            imm_shift_amount; 
 wire                      shift_imm_zero;      
@@ -248,6 +249,7 @@ a23_decode #(.ARM3_MODE(ARM3_MODE)) u_decode (
     .o_status_bits_irq_mask             ( status_bits_irq_mask              ),  
     .o_status_bits_firq_mask            ( status_bits_firq_mask             ),  
     .o_imm32                            ( imm32                             ),
+    .o_mtrans_da_words                  ( mtrans_da_words                   ),
     .o_imm_shift_amount                 ( imm_shift_amount                  ),
     .o_shift_imm_zero                   ( shift_imm_zero                    ),
     .o_condition                        ( condition                         ),
@@ -302,7 +304,7 @@ a23_decode #(.ARM3_MODE(ARM3_MODE)) u_decode (
 );
 
 
-a23_execute u_execute (
+a23_execute #(.ARM3_MODE(ARM3_MODE)) u_execute (
     .i_clk                              ( i_clk                             ),
     .i_reset                            ( i_reset                           ),
     
@@ -331,7 +333,8 @@ a23_execute u_execute (
     .i_status_bits_mode                 ( status_bits_mode                  ),   
     .i_status_bits_irq_mask             ( status_bits_irq_mask              ),   
     .i_status_bits_firq_mask            ( status_bits_firq_mask             ),   
-    .i_imm32                            ( imm32                             ),   
+    .i_imm32                            ( imm32                             ),
+    .i_mtrans_da_words                  ( mtrans_da_words                   ),   
     .i_imm_shift_amount                 ( imm_shift_amount                  ),   
     .i_shift_imm_zero                   ( shift_imm_zero                    ),   
     .i_condition                        ( condition                         ),   

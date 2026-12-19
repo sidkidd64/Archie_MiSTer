@@ -223,3 +223,26 @@ Project-authored descriptive HDL comments were removed without changing
 the executable tokens; upstream license notices and synthesis directives
 were retained.
 
+### Direct decrement-after block transfer address (TEST8)
+
+TEST7 worsened system setup slack from -1.106 ns to -1.650 ns; the
+register-bank experiment is reverted to the exact TEST5 implementation.
+The descriptive-comment cleanup and register-bank reference test remain.
+
+Only address selector 6 (the initial LDMDA/STMDA transfer) is changed for
+ARM3: decode registers the signed word offset 1 minus the number of
+registers in parallel with the original immediate. Execute adds that
+offset directly to the base register's word address, preserving its
+low two bits. This is equivalent to the old ALU subtraction followed
+by addition of four, including modulo-32-bit wraparound. The original
+ALU result still provides base writeback. ARM2 retains the original
+address computation. No stages or wait cycles are added.
+
+The dedicated unit test makes 8,704 comparisons with the original
+arithmetic across all register counts (0 through 16), address alignment,
+wraparound and random inputs. The integrated CPU tests execute STMDA
+and LDMDA with writeback and verify their initial addresses, loaded data,
+base writeback and cache-on/cache-off execution, against both simplified
+and pin-level SDRAM models. All existing portable and vendor RAM model
+regressions pass. The full Quartus fitter report is needed to determine
+whether this change improves timing; hardware testing remains necessary.
