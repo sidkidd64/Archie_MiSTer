@@ -70,3 +70,11 @@ done
 "$iv" "${args[@]}" -g2012 -s tb_memc_ram_tail -o "$work/tail" \
     rtl/{memc,memc_translator}.v sim/arm3/tb_memc_ram_tail.sv
 "$vvp" "$work/tail"
+
+if [[ ${ARM3_FULL_FRAME:-0} == 1 ]]; then
+    for mode in 25 27 28; do
+        for adds in 2 8 24; do
+            "$vvp" "$work/core_sdram" +TIMING_ADDS="$adds" +TIMING_CONTROL=0 +VIDEO_MODE="$mode" +FULL_FRAME
+        done
+    done
+fi

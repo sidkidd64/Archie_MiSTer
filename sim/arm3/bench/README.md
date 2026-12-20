@@ -98,3 +98,26 @@ The default suite checks all three uncached loop lengths with no DMA
 and with modes 25 and 27. It also checks the 8-ADD loop with cache on
 and off under mode 28 load. The display stress bench checks all three
 clock phases independently.
+
+## Whole-frame comparison
+
+For an optional longer run, use `ARM3_FULL_FRAME=1 bash sim/arm3/run.sh`.
+This runs the default suite and then measures each of the three uncached
+loops over one synthetic VGA frame in each mode. The CPU runs continuously.
+Each frame has 525 lines of 800 pixel periods, including 45 blank lines.
+Flyback ends after 12 blank lines so the display FIFO can prefetch.
+The bench checks valid bytes, FIFO readout, accepted DMA bursts, frame
+duration, CPU register results and partial loop progress. This option
+uses a long loop counter and stops sampling at the frame boundary.
+
+| Mode | TEST8, 2 ADD | 8 ADD | 24 ADD | TEST9, 2 ADD | 8 ADD | 24 ADD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 3.15 | 4.40 | 4.90 | 3.64 | 4.85 | 5.41 |
+| 27 | 3.15 | 4.10 | 4.57 | 2.56 | 3.41 | 3.80 |
+| 28 | 2.69 | 4.01 | 4.47 | 1.12 | 1.50 | 1.67 |
+
+All values are simulated MIPS. Vertical blanking gives more of the bus
+to the CPU than in the active-line tests. The display fetches 38,400,
+153,600 or 307,200 visible bytes per frame, respectively, and prefetches
+another 128 bytes. These runs omit interrupt handlers, cursor and audio
+traffic. Monitor settings and real software can change the results.

@@ -16,7 +16,9 @@
             rom[13]=32'he3a0f048;
             rom[14]=32'he3a0405a;
             rom[15]=32'heafffffe;
-            ram[17]=32'd255;
+            if(full_frame && (video_mode==0 || control!=0 || !REAL_SDRAM))
+                $fatal(1,"Use FULL_FRAME with SDRAM, display traffic and cache off");
+            ram[17]=full_frame ? 32'd250000 : 32'd255;
             ram[18]=32'he51f100c;
             ram[19]=32'he3a00000;
             for(n=0;n<adds;n=n+1) ram[20+n]=32'he2800001;
@@ -27,7 +29,7 @@
             repeat(5) @(negedge clk);
             wait(ram_ready===1'b1);
             @(negedge clk); reset=0;
-            while(cpu.u_execute.u_register_bank.r1!==32'd253) @(negedge clk);
+            while(cpu.u_execute.u_register_bank.r1!==(ram[17]-2)) @(negedge clk);
             if (cpu.cache_enable!==control[0] || cpu.cache_monitor!==control[2] ||
                 cpu.u_execute.u_register_bank.r0!==2*adds || overlay!==0)
                 $fatal(1,"Loop warm-up failed");
@@ -38,7 +40,8 @@
             executed_adds=0; executed_subs=0; branches=0; fast=0; external_steps=0;
             grants_start=dma_grants;
             slots_start=cpu.arm3_path.u_fetch.queue_slots;
-            while(cpu.u_execute.u_register_bank.r1!==32'd153) begin
+            frame_start=1;
+            while(full_frame ? !frame_end : cpu.u_execute.u_register_bank.r1!==32'd153) begin
                 @(posedge clk);
                 if(cpu.execute_address[25:19]!==7'd0) $fatal(1,"Loop outside logical RAM");
                 sys_cycles=sys_cycles+1;
@@ -61,6 +64,21 @@
             $display("TIMING adds=%0d c2=%0d sys=%0d F=%0d M=%0d steps=%0d instructions=%0d reads=%0d mode=%0d bursts=%0d MIPS=%0.4f",
                      adds,control,sys_cycles,f_ticks,m_ticks,advances,useful,words,video_mode,dma_grants-grants_start,
                      42.0*useful/sys_cycles);
+            if(full_frame) begin
+                if(pixels_read!=640*480/(video_mode==25 ? 8 : video_mode==27 ? 2 : 1))
+                    $fatal(1,"Wrong number of video bytes %0d",pixels_read);
+                if(cpu.u_execute.u_register_bank.r0!==start_r0+executed_adds ||
+                   cpu.u_execute.u_register_bank.r1!==ram[17]-2-executed_subs ||
+                   executed_adds < executed_subs*adds || executed_adds>(executed_subs+1)*adds ||
+                   branches<executed_subs || branches>executed_subs+1 || branches==0 ||
+                   fast!=0 || external_steps!=advances || fill_count!=fills_start)
+                    $fatal(1,"Incorrect register or CPU state at frame end");
+                if(sys_cycles<700698 || sys_cycles>700704 ||
+                   dma_grants-grants_start!=pixels_read/16+8)
+                    $fatal(1,"Unexpected frame length or DMA count");
+                $display("PASS full frame: mode=%0d bytes=%0d branches=%0d",video_mode,pixels_read,branches);
+                $finish;
+            end
             if(executed_adds!=100*adds || executed_subs!=100 || branches!=100 ||
                cpu.u_execute.u_register_bank.r0!==start_r0+100*adds)
                 $fatal(1,"Wrong instruction mix or accumulator");

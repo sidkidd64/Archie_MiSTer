@@ -9,6 +9,8 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
     end
     reg reset=1;
     reg flybk=1, vidrq=0, sndrq=0;
+    reg full_frame;
+    reg frame_start=0, frame_end=0;
     wire video_hold, display_req;
     integer video_mode=0, dma_grants=0, pixels_read=0;
     wire vidak, sndak, video_burst;
@@ -55,9 +57,9 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
     wire [31:0] result64, result65, result66;
     generate if(REAL_SDRAM) begin: physical_backend
         reg pix=0, ce=0;
-        integer x=0, stride;
+        integer x=0, y=0, stride;
         reg drawing=0;
-        wire take_byte=drawing && x<640 && (x%stride)==0;
+        wire take_byte=drawing && (!full_frame || y>=45) && x<640 && (x%stride)==0;
         wire [7:0] pixel;
         wire pixel_valid;
         vidc_dmachannel #(.FIFO_SIZE(5),.IMMEDIATE_RESET(1)) video(
@@ -67,7 +69,7 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
             .dev_ak(take_byte),.dev_data(pixel),.dev_valid(pixel_valid)
         );
         initial begin
-            if (!$value$plusargs("VIDEO_MODE=%d",video_mode)) video_mode=0;
+            wait(!reset);
             case (video_mode)
                 0,28: stride=1;
                 25: stride=8;
@@ -75,10 +77,13 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
                 default: $fatal(1,"Unsupported VIDEO_MODE");
             endcase
             if(video_mode!=0) begin
-                if (!$value$plusargs("VIDEO_X=%d",x)) x=0;
-                wait(!reset);
-                @(negedge clk); flybk=0;
-                repeat(155) @(posedge clk);
+                if(full_frame) wait(frame_start);
+                else begin
+                    if (!$value$plusargs("VIDEO_X=%d",x)) x=0;
+                    if(x<0 || x>=800) $fatal(1,"Invalid VIDEO_X");
+                    @(negedge clk); flybk=0;
+                    repeat(155) @(posedge clk);
+                end
                 @(negedge pix); drawing=1;
             end
         end
@@ -86,6 +91,11 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
         always @(posedge pix) begin
             ce<=~ce;
             if(ce && drawing) begin
+                if(full_frame && x==799) begin
+                    y<=y==524 ? 0 : y+1;
+                    if(y==11) flybk<=0;
+                    if(y==524) begin flybk<=1; frame_end<=1; end
+                end
                 x<=x==799 ? 0 : x+1;
                 if(take_byte) begin
                     #1;
@@ -188,6 +198,8 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
 
     `include "sim/arm3/arm3_timing.svh"
     initial begin
+        full_frame=$test$plusargs("FULL_FRAME");
+        if (!$value$plusargs("VIDEO_MODE=%d",video_mode)) video_mode=0;
         for(i=0;i<256;i=i+1) begin rom[i]=32'he1a00000; ram[i]=0; end
         if ($value$plusargs("TIMING_ADDS=%d",timing_adds)) begin
             if (!$value$plusargs("TIMING_CONTROL=%d",timing_control))
@@ -296,7 +308,7 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
         $finish;
     end
     initial begin
-        #12000000;
+        #25000000;
         $display("PC=%h addr=%h cpu state=%h fetch state=%h overlay=%b r0=%h",
                  cpu.u_execute.u_register_bank.r15,adr,cpu.u_decode.control_state,
                  cpu.arm3_path.u_fetch.state,overlay,cpu.u_execute.u_register_bank.r0);
