@@ -9,3 +9,4 @@ set_global_assignment -name SYNTH_TIMING_DRIVEN_SYNTHESIS ON
 set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
 set_global_assignment -name PARALLEL_SYNTHESIS OFF
 set_global_assignment -name SMART_RECOMPILE OFF
+set_global_assignment -name SEED 2
