@@ -26,7 +26,12 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-module memc #(parameter ARM3_MODE = 0)
+module memc #(
+    parameter ARM3_MODE = 0,
+    parameter INITIAL_CURSOR_BASE = 19'h0_0000,
+    parameter INITIAL_SCREEN_BASE = 19'h0_0000,
+    parameter INITIAL_SCREEN_SIZE = 19'h4_b000
+)
 (
 	input         clkcpu,
 	input         rst_i,
@@ -80,10 +85,6 @@ module memc #(parameter ARM3_MODE = 0)
 	// interrupts
 	output        sirq_n 
 );
-
-parameter INITIAL_CURSOR_BASE = 19'h0_0000;
-parameter INITIAL_SCREEN_BASE = 19'h0_0000;
-parameter INITIAL_SCREEN_SIZE = 19'h4_b000;
 
 reg 			rom_overlay;
 assign rom_overlay_o = rom_overlay;
