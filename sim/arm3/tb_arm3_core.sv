@@ -1,9 +1,17 @@
 `timescale 1ns/1ps
 module tb_arm3_core #(parameter REAL_SDRAM=0);
-    reg clk=0; always #(REAL_SDRAM ? 12 : 5) clk=~clk;
+    reg clk=0;
+    integer wb_phase;
+    initial begin
+        if (!$value$plusargs("WB_PHASE=%d",wb_phase)) wb_phase=0;
+        #(wb_phase);
+        forever #(REAL_SDRAM ? 12 : 5) clk=~clk;
+    end
     reg reset=1;
     reg flybk=1, vidrq=0, sndrq=0;
-    wire vidak, sndak;
+    wire video_hold, display_req;
+    integer video_mode=0, dma_grants=0, pixels_read=0;
+    wire vidak, sndak, video_burst;
     integer video_words=0, sound_words=0;
     wire [31:0] adr, cpu_wdata, cpu_rdata, mem_rdata;
     wire [3:0] sel, mem_sel;
@@ -15,7 +23,7 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
     reg simple_ack=0;
     a23_core #(.ARM3_MODE(1)) cpu (
         .i_clk(clk),.i_reset(reset),.i_irq(1'b0),.i_firq(1'b0),
-        .i_rom_overlay(overlay),.i_system_rdy(!reset),
+        .i_rom_overlay(overlay),.i_video_burst(video_burst),.i_system_rdy(!reset),
         .o_wb_adr(adr),.o_wb_sel(sel),.o_wb_we(we),.i_wb_dat(cpu_rdata),
         .o_wb_dat(cpu_wdata),.o_wb_cyc(cyc),.o_wb_stb(stb),
         .i_wb_ack(ack),.i_wb_err(err),.o_wb_tga(spvmd)
@@ -32,19 +40,61 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
             else mtrans_da_uncached=mtrans_da_uncached+1;
             mtrans_da_checks=mtrans_da_checks+1;
         end
-    memc #(.ARM3_MODE(1)) memc_dut (
+    memc #(.ARM3_MODE(1),.INITIAL_SCREEN_BASE(19'h1000),.INITIAL_SCREEN_SIZE(19'hff0)) memc_dut (
         .clkcpu(clk),.rst_i(reset),.rom_overlay_o(overlay),
         .cpu_we(we),.cpu_stb(stb),.cpu_cyc(cyc),.cpu_err(err),.cpu_ack(ack),
         .cpu_dout(cpu_rdata),.cpu_address(adr[25:0]),.cpu_sel(sel),.spvmd(spvmd),
         .mem_addr_o(mem_addr),.mem_stb_o(mem_stb),.mem_cyc_o(mem_cyc),
         .mem_we_o(mem_we),.mem_sel_o(mem_sel),.mem_dat_i(mem_rdata),.mem_ack_i(mem_ack),
-        .mem_cti_o(mem_cti),.flybk(flybk),.sndrq(sndrq),.sndak(sndak),.vidrq(vidrq),.vidak(vidak),.currq(1'b0)
+        .mem_cti_o(mem_cti),.flybk(flybk),.video_burst_o(video_burst),.sndrq(sndrq),.sndak(sndak),.vidrq(vidrq|display_req),
+        .video_dma_hold_o(video_hold),.vidak(vidak),.currq(1'b0)
     );
     reg [31:0] rom[0:255], ram[0:255];
     reg [31:0] mdata=0;
     wire ram_ready;
     wire [31:0] result64, result65, result66;
     generate if(REAL_SDRAM) begin: physical_backend
+        reg pix=0, ce=0;
+        integer x=0, stride;
+        reg drawing=0;
+        wire take_byte=drawing && x<640 && (x%stride)==0;
+        wire [7:0] pixel;
+        wire pixel_valid;
+        vidc_dmachannel #(.FIFO_SIZE(5),.IMMEDIATE_RESET(1)) video(
+            .clkcpu(clk),.clkdev(pix),.cedev(ce),
+            .rst_cpu(reset|flybk|(video_mode==0)),.rst_dev(reset|flybk|(video_mode==0)),
+            .ak(vidak),.rq(display_req),.cpu_data(mem_rdata),.stall(video_hold),
+            .dev_ak(take_byte),.dev_data(pixel),.dev_valid(pixel_valid)
+        );
+        initial begin
+            if (!$value$plusargs("VIDEO_MODE=%d",video_mode)) video_mode=0;
+            case (video_mode)
+                0,28: stride=1;
+                25: stride=8;
+                27: stride=2;
+                default: $fatal(1,"Unsupported VIDEO_MODE");
+            endcase
+            if(video_mode!=0) begin
+                if (!$value$plusargs("VIDEO_X=%d",x)) x=0;
+                wait(!reset);
+                @(negedge clk); flybk=0;
+                repeat(155) @(posedge clk);
+                @(negedge pix); drawing=1;
+            end
+        end
+        always #10.010 pix=~pix;
+        always @(posedge pix) begin
+            ce<=~ce;
+            if(ce && drawing) begin
+                x<=x==799 ? 0 : x+1;
+                if(take_byte) begin
+                    #1;
+                    if(pixel_valid!==1 || pixel!==8'ha5)
+                        $fatal(1,"Bad video byte %0d in mode %0d",pixels_read,video_mode);
+                    pixels_read=pixels_read+1;
+                end
+            end
+        end
         reg sd_clk=0; always #4 sd_clk=~sd_clk;
         reg sd_rst=1;
         wire [15:0] dq;
@@ -68,6 +118,7 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
                 {chip.mem[8192+2*m+1],chip.mem[8192+2*m]}=rom[m];
                 {chip.mem[2*m+1],chip.mem[2*m]}=ram[m];
             end
+            for(m=2048;m<4096;m=m+1) chip.mem[m]=16'ha5a5;
             repeat(5) @(negedge sd_clk);
             sd_rst=0;
         end
@@ -75,6 +126,7 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
         assign result65={chip.mem[131],chip.mem[130]};
         assign result66={chip.mem[133],chip.mem[132]};
     end else begin: simplified_backend
+        assign display_req=0;
         assign mem_rdata=mdata;
         assign mem_ack=simple_ack;
         assign ram_ready=1;
@@ -89,6 +141,9 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
     integer i, b, bus_reads=0, bus_writes=0;
     integer hit_count=0, fill_count=0;
     always @(posedge clk) begin
+        if(!reset && video_burst!==(vidak && video_words%4==0))
+            $fatal(1,"Bad video burst pulse");
+        if(video_burst) dma_grants<=dma_grants+1;
         if(vidak) begin
             video_words <= video_words+1;
             if(video_words==3) vidrq <= 0;
@@ -241,7 +296,7 @@ module tb_arm3_core #(parameter REAL_SDRAM=0);
         $finish;
     end
     initial begin
-        #2000000;
+        #12000000;
         $display("PC=%h addr=%h cpu state=%h fetch state=%h overlay=%b r0=%h",
                  cpu.u_execute.u_register_bank.r15,adr,cpu.u_decode.control_state,
                  cpu.arm3_path.u_fetch.state,overlay,cpu.u_execute.u_register_bank.r0);

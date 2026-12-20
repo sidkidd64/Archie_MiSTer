@@ -49,6 +49,7 @@ module a23_core #(parameter ARM3_MODE = 0)
 	input                       i_firq,             // Fast Interrupt request, active high
 	
 	input                       i_rom_overlay,
+    input                       i_video_burst,
 	input                       i_system_rdy,       // Amber is stalled when this is low
 	
 	// Wishbone Master I/F
@@ -174,6 +175,7 @@ arm3_fetch u_fetch (
     .i_write_data(write_data), .i_write_enable(write_enable),
     .i_byte_enable(byte_enable), .i_exclusive(exclusive),
     .i_translate(translate), .i_rom_overlay(i_rom_overlay),
+    .i_video_burst(i_video_burst),
     .i_cache_enable(cache_enable), .i_cache_shared(cache_shared),
     .i_cache_monitor(cache_monitor), .i_cache_flush(cache_flush),
     .i_cache_config_flush(cache_config_flush),

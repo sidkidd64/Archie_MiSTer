@@ -143,6 +143,7 @@ always @(posedge CLKCPU_I)
     else video_reset_cpu_sync <= {video_reset_cpu_sync[0], RESET_VIDEO_CPU_I};
 wire video_dma_flybk = vid_flybk_cpu | (ARM3_MODE && video_reset_cpu_sync[1]);
 wire video_dma_hold;
+wire video_burst;
 wire        vid_req; // VIDC REQ
 wire        vid_ack; // VIDC ACK
 wire        cur_req; // VIDC cursor REQ
@@ -186,6 +187,7 @@ a23_core #(.ARM3_MODE(ARM3_MODE)) ARM(
 	.i_firq     ( cpu_firq     ),
 
 	.i_rom_overlay(rom_overlay_active),
+    .i_video_burst(video_burst),
 	.i_system_rdy(~RESET_I  )
 );
 
@@ -226,6 +228,7 @@ memc #(.ARM3_MODE(ARM3_MODE)) MEMC(
 	// vidc interface
 	.flybk         ( video_dma_flybk),
     .video_dma_hold_o( video_dma_hold ),
+    .video_burst_o( video_burst ),
 	.vidrq         ( vid_req      ),
 	.vidak         ( vid_ack      ),
 	.currq         ( cur_req      ),

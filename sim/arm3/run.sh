@@ -45,14 +45,28 @@ fi
 "$vvp" "$work/sdram" +WB_PHASE=4
 "$iv" "${args[@]}" -g2012 -Irtl/amber -s tb_arm3_core -Ptb_arm3_core.REAL_SDRAM=1 -o "$work/core_sdram" \
     rtl/amber/{a23_core,a23_decode,a23_execute,a23_register_bank,a23_multiply,a23_alu,a23_barrel_shift,a23_coprocessor,arm3_fetch}.v \
-    rtl/{memc,memc_translator,sdram}.v sim/arm3/{cpu_export_stub.v,sdram_model.sv,tb_arm3_core.sv}
+    rtl/{memc,memc_translator,sdram}.v rtl/vidc/{vidc_dmachannel,vidc_async_fifo}.v \
+    sim/arm3/{cpu_export_stub.v,sdram_model.sv,tb_arm3_core.sv}
 "$vvp" "$work/core_sdram"
 for adds in 2 8 24; do
     "$vvp" "$work/core_sdram" +TIMING_ADDS="$adds" +TIMING_CONTROL=3
+    for mode in 0 25 27; do
+        "$vvp" "$work/core_sdram" +TIMING_ADDS="$adds" +TIMING_CONTROL=0 +VIDEO_MODE="$mode"
+    done
 done
 "$vvp" "$work/core_sdram" +TIMING_ADDS=8 +TIMING_CONTROL=7
-"$vvp" "$work/core_sdram" +TIMING_ADDS=8 +TIMING_CONTROL=0
+"$vvp" "$work/core_sdram" +TIMING_ADDS=8 +TIMING_CONTROL=3 +VIDEO_MODE=28
+"$vvp" "$work/core_sdram" +TIMING_ADDS=8 +TIMING_CONTROL=0 +VIDEO_MODE=28
 "$iv" "${args[@]}" -g2012 -s tb_arm3_video_dma -o "$work/video_dma" \
     rtl/{memc,memc_translator,sdram}.v rtl/vidc/{vidc_dmachannel,vidc_async_fifo}.v \
     sim/arm3/{sdram_model.sv,tb_arm3_video_dma.sv}
 "$vvp" "$work/video_dma"
+"$iv" "${args[@]}" -g2012 -s tb_arm3_display_stress -o "$work/display" \
+    rtl/{memc,memc_translator,sdram}.v rtl/vidc/{vidc_dmachannel,vidc_async_fifo}.v \
+    sim/arm3/{sdram_model.sv,tb_arm3_display_stress.sv}
+for phase in 0 2 4; do
+    "$vvp" "$work/display" +WB_PHASE="$phase"
+done
+"$iv" "${args[@]}" -g2012 -s tb_memc_ram_tail -o "$work/tail" \
+    rtl/{memc,memc_translator}.v sim/arm3/tb_memc_ram_tail.sv
+"$vvp" "$work/tail"

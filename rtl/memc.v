@@ -61,6 +61,7 @@ module memc #(parameter ARM3_MODE = 0)
 	// vidc interface 
 	input         flybk,
     output        video_dma_hold_o,
+    output        video_burst_o,
 
 	input         sndrq,
 	output        sndak,
@@ -115,6 +116,7 @@ reg         dma_request_r;
 wire        video_dma_ip    = cur_load | vid_load;
 wire        sound_dma_ip    = snd_load;
 wire        phycs, tablew, romcs, memcw;
+assign video_burst_o = ARM3_MODE && video_dma_ip && mem_ack_i && dma_ack_r == 0;
 
 // A MEMC video request is a four-word burst. Flyback must prevent a new
 // burst, but must never discard one that SDRAM has already accepted.
@@ -154,6 +156,9 @@ reg [31:0] cache_data[0:3];
 reg        cache_valid;
 reg [23:4] cache_addr;
 reg        cache_ack;
+reg        ram_burst;
+reg [1:0]  ram_first;
+reg        ram_tail;
 
 task write_memc_register;
     begin
@@ -215,6 +220,9 @@ always @(posedge clkcpu) begin : block
 		flybk_d <= 1'b1;
 		video_frame_reset_pending <= 1'b0;
 		cache_rcv <= 0;
+		ram_burst <= 0;
+		ram_first <= 0;
+		ram_tail <= 0;
       cache_valid <= 0;
 		cache_test <= 0;
 
@@ -239,7 +247,13 @@ always @(posedge clkcpu) begin : block
 			cache_data[cache_wraddr] <= mem_dat_i;
 			cache_wraddr <= cache_wraddr + 1'd1;
 			cache_cnt <= cache_cnt + 1'd1;
-			if(cache_cnt == 2) cache_ack <= 1;
+			if (ARM3_MODE && ram_burst) begin
+				if (cache_cnt == 0 && cpu_cyc && cpu_stb && !err) begin
+					cache_ack <= 1;
+					ram_tail <= 1;
+				end
+				if (&cache_cnt) ram_tail <= 0;
+			end else if(cache_cnt == 2) cache_ack <= 1;
 			if(&cache_cnt) begin
 				cache_rcv <= 0;
 				cache_valid <= 1;
@@ -249,7 +263,10 @@ always @(posedge clkcpu) begin : block
 		dma_request_r <= dma_request;
 
 		// cpu cycle.
-		if (cpu_cyc & cpu_stb) begin
+		if (ARM3_MODE && ram_tail) begin
+			if (!cpu_cyc || !cpu_stb) cache_test <= 0;
+			if (mem_ack_i && &cache_cnt) cpu_load <= 0;
+		end else if (cpu_cyc & cpu_stb) begin
             if (ARM3_MODE && memw) begin
                 if (!dma_in_progress && !cpu_load && !cache_test) begin
                     cache_test <= 1;
@@ -279,6 +296,8 @@ always @(posedge clkcpu) begin : block
 						end
 						else begin
 							{cache_addr,cache_wraddr} <= caddr[23:2];
+							ram_first <= caddr[3:2];
+							ram_burst <= ARM3_MODE && (logcs || phycs) && !romcs;
 							cache_valid <= 0;
 							cache_rcv <= 1;
 							cache_cnt <= 0;
@@ -393,20 +412,21 @@ wire [21:2] ram_page = memc_control[3:2] == 2'b00 ? {3'd0, cpu_address[18:2]} :
                        memc_control[3:2] == 2'b10 ? {1'd0, cpu_address[20:2]} :
                                                     cpu_address[21:2];
   
+wire drain_read = ARM3_MODE && ram_tail;
 assign mem_addr_o    = vid_load ? {5'd0, vid_address[18:2]}	:
                        cur_load ? {5'd0, cur_address[18:2]} :
                        snd_load ? {5'd0, snd_sptr[18:2]}    :
-                                  caddr;
+                       drain_read ? {cache_addr, ram_first} : caddr;
 
 wire [23:2] caddr    = phycs    ? {2'd0, ram_page}                : // use physical memory
                        romcs    ? {3'b010, cpu_address[20:2]} 	   : // use 2mb and up for rom space.  
                        table_valid	& logcs	? phys_address[23:2] : // use logical memory.
                        22'd0;
 
-assign mem_cyc_o     = cpu_load ? cpu_cyc & ~err : dma_in_progress;
-assign mem_stb_o     = cpu_load ? cpu_stb        : dma_in_progress;
-assign mem_sel_o     = cpu_load ? cpu_sel        : 4'b1111;
-assign mem_we_o      = cpu_load ? cpu_mem_we     : 1'b0;
+assign mem_cyc_o     = drain_read || (cpu_load ? cpu_cyc & ~err : dma_in_progress);
+assign mem_stb_o     = drain_read || (cpu_load ? cpu_stb : dma_in_progress);
+assign mem_sel_o     = cpu_load && !drain_read ? cpu_sel : 4'b1111;
+assign mem_we_o      = cpu_load && !drain_read && cpu_mem_we;
 assign mem_cti_o     = 3'b010;                   
 
 wire   address_valid = (logcs & table_valid) | rom_low_cs| ioc_cs | memw | tablew | vidc_cs | (phycs & ~cpu_we) | (phycs & spvmd & cpu_we) | romcs; 

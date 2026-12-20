@@ -1,6 +1,6 @@
 # ARM3Check
 
-Use the three short ARM loops to compare TEST8 with an original ARM3.
+Use the three short ARM loops to compare TEST8, TEST9 and an original ARM3.
 The BASIC program measures elapsed centiseconds and reports the number of
 loop instructions per second in millions (MIPS). It leaves the cache setting
 alone. It never writes to the floppy or changes the displayed screen mode.
@@ -29,8 +29,8 @@ and the plain-text source.
 ## What the simulation measures
 
 Run `bash sim/arm3/run.sh` from the repository root. The CPU testbench
-boots a small original program, configures CP15, then calls the loop via
-BL. It uses the MEMC and SDRAM controller RTL with a pin-level SDRAM
+boots a small original program, configures CP15, then calls the loop
+in logical RAM with a return address in R14. It uses the MEMC and SDRAM controller RTL with a pin-level SDRAM
 model. It counts 100 iterations between equivalent SUBS completions
 after two warm-up iterations. It then verifies the return and accumulator.
 The simulated loop count is shortened to 255. The desktop tool uses
@@ -42,6 +42,10 @@ The RISC OS test includes the final untaken branch and a small amount of
 call overhead. Timer resolution, interrupts and other real-system effects
 can change the measured times. The desktop figures cannot identify the
 calibration method of other speed utilities.
+
+## TEST8 baseline
+
+The original simulation ran its loop in high ROM.
 
 | ADDs | CP15 c2 | System cycles | CPU advances | Loop instructions | External words | MIPS |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
@@ -58,3 +62,39 @@ each take about 168 centiseconds in the idealized warmed model. Monitor
 mode uses the 8 MHz enable. The uncached figure depends on this particular
 bus model and the absence of competing DMA. These are simulation results,
 not measurements of an original Acorn machine.
+
+## TEST9 comparison
+
+Both RTL versions used the same aligned logical RAM loop and display
+load for this comparison. Figures are MIPS with the ARM3 cache disabled.
+The TEST8 comparison used its archived RTL with the video stimulus
+connected and the TEST9-specific timing assertions omitted.
+
+| Display load | TEST8, 2 ADD | 8 ADD | 24 ADD | TEST9, 2 ADD | 8 ADD | 24 ADD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| No display DMA | 3.20 | 4.44 | 4.95 | 4.00 | 5.33 | 5.94 |
+| Mode 25 | 3.13 | 4.39 | 4.88 | 3.60 | 4.80 | 5.36 |
+| Mode 27 | 3.16 | 4.07 | 4.54 | 2.42 | 3.25 | 3.62 |
+| Mode 28 | 2.64 | 3.97 | 4.43 | 0.86 | 1.15 | 1.27 |
+
+These short samples use the default clock and display phases. The
+testbench generates 640 active pixels every 800 pixels with a nominal
+25.175 MHz pixel rate and 1, 4 or 8 bits per pixel. Horizontal blanking
+is included. Vertical blanking, cursor, sound and RISC OS are absent
+from this measurement, so desktop results will differ. Mode 28 nearly
+saturates the bus during the visible part of a scanline. A warm cache
+still gives 16.67, 20.83 and 23.21 MIPS in the three loops.
+
+For N additions, the loop fetches N + 4 instruction words, including
+the two prefetches discarded by the taken branch. With an aligned start,
+each group of up to four words costs one additional tick. The three
+loops therefore use 8, 15 and 35 memory ticks per iteration before DMA.
+The bench adds five ticks per accepted display burst and adjusts for
+the difference in pending bus work at the start and end of the sample.
+
+The core simulation accepts `+VIDEO_MODE=0`, `25`, `27` or `28`,
+`+VIDEO_X=0` through `799`, and `+WB_PHASE=0`, `2` or `4` (ns).
+The default suite checks all three uncached loop lengths with no DMA
+and with modes 25 and 27. It also checks the 8-ADD loop with cache on
+and off under mode 28 load. The display stress bench checks all three
+clock phases independently.

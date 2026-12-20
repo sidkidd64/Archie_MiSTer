@@ -16,6 +16,7 @@ module arm3_fetch #(
     input         i_translate,
     input         i_system_rdy,
     input         i_rom_overlay,
+    input         i_video_burst,
     input         i_cache_enable,
     input         i_cache_shared,
     input         i_cache_monitor,
@@ -151,7 +152,52 @@ module arm3_fetch #(
 
     wire hit_ready = state == IDLE && i_address_valid && cacheable_read && cache_hit;
     wire internal_ready = state == IDLE && !i_address_valid;
-    wire retire_bus = state == DONE && m_tick && i_system_rdy && !i_reset;
+    wire start_bus = state == IDLE && i_address_valid && i_system_rdy &&
+                     (!cacheable_read || (lookup_ready && !q_hit)) &&
+                     (!updateable_write || lookup_ready);
+    wire ram_request = logical_ram || i_address[31:24] == 8'h02;
+    wire start_ram = start_bus && ram_request;
+    reg ram_active, ram_stream;
+    wire sequential = ram_stream && bus_address[25:4] == i_address[25:4] &&
+                      i_address[3:2] != 0 && i_address[3:2] == bus_address[3:2]+2'd1 &&
+                      bus_write == i_write_enable && bus_translate == i_translate &&
+                      !i_exclusive && !cacheable_read;
+    wire [2:0] cost = cacheable_read ? 3'd5 : sequential ? 3'd1 : 3'd2;
+    localparam [5:0] SLOT_BIAS = 6'd2;
+    reg [5:0] queue_slots, cpu_slots;
+    wire [5:0] queue_base = (ram_stream || ram_active || queue_slots > SLOT_BIAS) ?
+                            queue_slots : SLOT_BIAS;
+    wire [6:0] booked = {1'b0,queue_base} + (start_ram ? cost : 3'd0) +
+                        (i_video_burst ? 7'd5 : 7'd0);
+    wire [6:0] target = {1'b0,(sequential ? cpu_slots : queue_base)} + cost;
+    wire slot_ready = cpu_slots <= SLOT_BIAS || (m_tick && cpu_slots == SLOT_BIAS+1'b1);
+    wire ram_ready = slot_ready && (m_tick || (!bus_write && !filling));
+    wire retire_bus = state == DONE && i_system_rdy && !i_reset &&
+                      (ram_active && !response_error ? ram_ready : m_tick);
+    always @(posedge i_clk) begin
+        if (i_reset) begin
+            ram_active <= 0;
+            ram_stream <= 0;
+            queue_slots <= SLOT_BIAS;
+            cpu_slots <= SLOT_BIAS;
+        end else begin
+            if (booked[6]) queue_slots <= 6'd63;
+            else if (m_tick && (booked > SLOT_BIAS || start_ram || ram_active) && booked != 0)
+                queue_slots <= booked[5:0] - 1'b1;
+            else queue_slots <= booked[5:0];
+            if (start_ram) begin
+                cpu_slots <= target[6] ? 6'd63 : target[5:0] - m_tick;
+                ram_active <= 1;
+                ram_stream <= !cacheable_read && !i_exclusive;
+            end else if (ram_active) begin
+                if (m_tick && cpu_slots != 0) cpu_slots <= cpu_slots - 1'b1;
+                if (retire_bus) begin
+                    ram_active <= 0;
+                    if (response_error) ram_stream <= 0;
+                end
+            end else ram_stream <= 0;
+        end
+    end
     wire retire_fast = (hit_ready || internal_ready) && core_tick &&
                        i_system_rdy && !i_reset;
     assign o_fetch_stall = !(retire_bus || retire_fast);
@@ -188,9 +234,7 @@ module arm3_fetch #(
         end else begin
             case (state)
                 IDLE: begin
-                    if (i_address_valid && i_system_rdy &&
-                        (!cacheable_read || (lookup_ready && !q_hit)) &&
-                        (!updateable_write || lookup_ready)) begin
+                    if (start_bus) begin
                         state <= BUS;
                         bus_address <= cacheable_read ? {i_address[31:2],2'b00} : i_address;
                         bus_write_data <= i_write_data;

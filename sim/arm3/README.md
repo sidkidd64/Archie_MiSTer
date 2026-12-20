@@ -18,10 +18,9 @@ Upstream: MiSTer-devel/Archie_MiSTer, commit
   always use the bus. User-mode CP15 transfer instructions trap.
 - Keep the 42 MHz hardware domain and existing MEMC, VIDC, IOC and SDRAM
   domains. Fractional enables supply exactly 25/42 and 8/42 of the master
-  clock edges over 42 cycles. Cache-off and monitor modes use MCLK-paced
-  CPU advancement. External transfers use MCLK-paced requests and CPU
-  retirement. One complete Wishbone cycle per word avoids the native
-  MEMC adapter's assumptions about bursts.
+  clock edges over 42 cycles. Cached reads advance on the fast enable,
+  or on the memory enable in monitor mode. RAM uses the TEST9 timing
+  model below. Each word has its own CPU Wishbone handshake.
 - RAM overlay, physical RAM, IOC and low ROM/VIDC/MEMC ranges bypass L1;
   high ROM reads can be cached. Physical writes and MEMC mapping/control
   writes conservatively flush the cache in addition to the CP15 mask.
@@ -32,10 +31,9 @@ Upstream: MiSTer-devel/Archie_MiSTer, commit
 This is a functional ARM3-compatible experiment, not a transistor-level
 replica, not cycle accurate, and not a verified RISC OS implementation.
 The average 25/8 MHz enables are not separate physical clock oscillators.
-A miss retires only after a complete four-word fill, rather than original
-ARM3 critical-word-first CPU restart. SDRAM, MEMC and DMA timings are
-still the existing MiSTer implementation; exact N/S cycles, resynchronizing
-FCLK/MCLK latency and historical peripheral access timing are future work.
+A cache miss still waits for a complete four-word fill. TEST9 models
+RAM bandwidth and display contention. ROM, peripherals, sound arbitration,
+DRAM refresh, FCLK/MCLK synchronization and exact bus phase remain approximate.
 The monitor control bit slows the CPU but does not recreate external
 logic-analyzer tracing pins. SWP keeps Wishbone CYC active between accesses,
 but exact historical external DMA lock timing is not reproduced.
@@ -46,14 +44,50 @@ historical CAM/BRAM implementation and replacement sequence are not cloned.
 The existing project `Archie.qpf` is the fallback; no OSD mode switch yet.
 Use the separate `Archie_ARM3.qpf` for the experiment.
 
-## Timing reference after TEST8
+## Timing reference and TEST9
 
 The [hardware milestone](https://github.com/sidkidd64/Archie_MiSTer/tree/arm3-test8-milestone/releases/ARM3_TEST8)
 archives the tested RBF, SHA-256, source revision and Quartus summaries.
 The [ARM3Check benchmark](bench/README.md) runs the same three ARM loops
 on a MiSTer or original machine and in the CPU/MEMC/SDRAM testbench.
 It separates CPU enables, pipeline advances, instructions and bus reads.
-The new tests leave TEST8's synthesizable logic unchanged.
+TEST9 is an experimental successor to the archived TEST8 build.
+
+### RAM and display timing
+
+The [VLSI ARM Family Data Manual](https://manuals.plus/m/9e82dd3ea4da4818d0250769a1c1836a141c2a99a3a86755a9a6fb1d5fd8acf2.pdf)
+describes the VL86C020 clock behavior in sections 3-63 to 3-64 and
+the VL86C110 processor and DMA accesses in sections 4-12 to 4-13.
+
+In ARM3 mode MEMC acknowledges the requested RAM word as soon as the
+first beat is buffered. It holds the SDRAM read address, direction and
+ownership through the fourth beat. A waiting CPU write or DMA request
+cannot take over during that interval. Only a complete line becomes valid.
+The ARM2 path, SDRAM mailbox, video clocks and audio mixer are unchanged.
+
+The ARM3 fetch unit budgets two 8 MHz ticks for a new RAM access and one
+for each consecutive word in the same aligned 16-byte group. Direction,
+privilege changes and exclusive accesses break the sequence. Each RAM
+cache fill costs five ticks. MEMC signals one display reservation on
+the first accepted word of each video or cursor burst. Each reservation
+adds five ticks, even when the CPU can read from the MEMC line buffer.
+
+The two counters track total bus work and the current CPU deadline.
+A new nonsequential RAM request includes outstanding display work.
+Sequential accesses keep the group's deadline so later DMA requests
+can wait until the next group. FCLK hits continue while reservations
+drain. A bias of two allows up to two late ticks to carry into a stream.
+Both counters saturate at 63. A delayed, buffered RAM read may retire on
+a system edge between memory enables. The model approximates average
+bandwidth and never releases the CPU before the data is ready.
+Overload beyond the counter range can lose reservations.
+
+The timing bench runs from logical RAM and checks 100 iterations against
+the access counts, including pending work at the measurement boundaries.
+The display stress bench checks 7,680 ordered bytes per phase, ring wrap,
+simultaneous masked writes and reads, and SDRAM refresh. The RAM tail
+test injects gaps between beats, a cancelled read, queued DMA, a write
+and reset. See [measurements and limitations](bench/README.md#test9-comparison).
 
 ## Simulate
 
@@ -84,9 +118,8 @@ It checks all eight DMA addresses and the buffer-IRQ state. The updated CPU
 integration test also programs MEMC sound registers in real ARM code and
 checks eight returned sound DMA words.
 
-The variable-latency fetch test measures 58 uncached read retirements in 420
-system clocks (previously 36); the 8 MHz retirement ceiling and 25 MHz fast
-cache-hit enable are unchanged. Cache tags survive video/sound pointer writes
+TEST2 measured 58 uncached reads in 420 system clocks, up from 36.
+TEST9 now checks for 64 in this sequential stream. Cache tags survive video/sound pointer writes
 unless CP15 marks them disruptive; physical alias/mapping/configuration writes
 still invalidate. These are simulation results, not measured game performance.
 The VIDC mixer and its sample clock are unchanged in this candidate; hardware

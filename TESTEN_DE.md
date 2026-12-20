@@ -1,4 +1,4 @@
-# Archie ARM3 – erster experimenteller Core
+# Archie ARM3 – TEST9
 
 Referenz: A3000 mit ARM3-Upgrade (25 MHz CPU, 8 MHz Speichertakt).
 
@@ -12,7 +12,24 @@ Referenz: A3000 mit ARM3-Upgrade (25 MHz CPU, 8 MHz Speichertakt).
 - Falls sich der Prototyp aufhängt, den MiSTer neu starten und wieder den
   bisherigen Archie-Core laden.
 
-## Tests auf der Hardware
+## Vergleich mit TEST8
+
+1. TEST8 als Rückfallversion behalten. Für TEST9 den Workflow
+   [Build experimental Archie ARM3](https://github.com/sidkidd64/Archie_MiSTer/actions/workflows/arm3-build.yml)
+   auf `master` mit aktiver Timing-Optimierung starten. Er holt
+   `arm3-experimental` beim Start. Im Bericht die Quellrevision und
+   das Timing prüfen. Die RBF aus dem Artefakt `Archie_ARM3-experimental`
+   als `Archie_ARM3_TEST9.rbf` neben TEST8 ablegen.
+2. Mit `*Cache On` die Modi 25, 27 und 28 mehrmals wechseln.
+   Auf verschobene Zeilen, flackernde Pixel und den Mauszeiger achten.
+   Cannon Fodder mit derselben Spielszene und Lautstärke vergleichen.
+3. [ARM3Check](sim/arm3/bench/README.md) mit `*Cache Off` in Mode 25 und
+   Mode 27 ausführen. Für jeden Lauf die Zeiten und MIPS aller drei
+   Zeilen notieren. Danach mit `*Cache On` gegenprüfen. Die Simulation
+   erwartet einen größeren Unterschied zwischen den Modi als bei TEST8.
+   Der Test mit deaktiviertem Cache kann in Mode 28 deutlich länger dauern.
+
+## Weitere Tests auf der Hardware
 1. Ist der normale RISC-OS-Desktop erreichbar? Funktionieren Tastatur,
    Maus, Grafik, Ton, Floppy und IDE?
 2. In einem RISC OS mit ARM3Support (z. B. 3.10/3.11) in der Kommandozeile

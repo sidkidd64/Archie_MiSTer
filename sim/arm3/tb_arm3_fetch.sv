@@ -14,7 +14,7 @@ module tb_arm3_fetch;
     reg [31:0] wb_rdata=0;
     reg ack=0, err=0;
     arm3_fetch dut (
-        .i_clk(clk),.i_reset(reset),.i_address(addr),.i_address_nxt(addr_next),
+        .i_clk(clk),.i_reset(reset),.i_video_burst(1'b0),.i_address(addr),.i_address_nxt(addr_next),
         .i_address_valid(valid),.i_write_data(wdata),.i_write_enable(we),
         .i_byte_enable(sel),.i_exclusive(exclusive),.i_translate(privileged),
         .i_system_rdy(ready),.i_rom_overlay(overlay),
@@ -170,8 +170,7 @@ module tb_arm3_fetch;
         @(posedge clk); @(negedge clk); valid=0;
         cache_en=1;
         $display("UNCACHED_STREAM: %0d words per 420 system cycles",retire_count);
-        check(retire_count>=48,"uncached stream should exceed the old double-M-tick bottleneck");
-        check(retire_count<=80,"uncached stream exceeds the 8 MHz retire ceiling");
+        check(retire_count==64,"16 sequential DRAM quads should use 80 memory ticks");
         wr(32'h200,32'h98765432,4'hf);
         rd(32'h200,32'h98765432,4);
         cache_en=0;
