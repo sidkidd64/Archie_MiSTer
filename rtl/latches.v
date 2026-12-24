@@ -31,7 +31,11 @@ module latches(
 
    input	      	clkcpu,	 // system cpu clock.
 
-	// "wishbone bus" the ack is externally generated currently. 
+	input            reset,
+	input            printer_en,
+	output reg [6:0] printer_select,
+
+	// "wishbone bus" the ack is externally generated currently.
 	input				wb_cyc,
 	input				wb_stb,
 	input				wb_we,
@@ -58,7 +62,6 @@ module latches(
 
 );
 
-//reg [7:0]	printer_data;
 reg [7:0]	ext_latch_a;
 reg [7:0]	ext_latch_b;
 reg [7:0]	ext_latch_c;
@@ -67,11 +70,18 @@ wire write_request = wb_stb & wb_cyc & wb_we;
 
 initial begin 
 
-	//printer_data 	= 8'd0;
 	ext_latch_a 	= 8'hFF;
 	ext_latch_b 	= 8'hFF;
 	ext_latch_c 	= 8'd0; // A540 only. Used for VIDC enhancer.
 	
+end
+
+// &03350010. The Serial Port selects rows with zeroes on the printer
+// data bus. D7 is unconnected. Reset releases every row, including D5.
+always @(posedge clkcpu) begin
+	if (reset) printer_select <= 7'd0;
+	else if (printer_en && write_request && wb_adr == 14'h0004)
+		printer_select <= ~wb_dat_i[6:0];
 end
 
 always @(posedge clkcpu) begin 
@@ -80,7 +90,6 @@ always @(posedge clkcpu) begin
 	
 		case (wb_adr)  
 			
-			//14'h0004: printer_data<= wb_dat_i; // 0x10
 			14'h0010: ext_latch_a <= wb_dat_i; // 0x40
 			14'h0006: ext_latch_b <= wb_dat_i; // 0x18
 			14'h0012: ext_latch_c <= wb_dat_i; // 0x48

@@ -43,6 +43,7 @@ module ioc
 
 	input [1:0]		fh, // fast high interrupt.
 	input	[7:0]		il, // active low interrupt lines
+	input           pack_n, // printer acknowledge on IOC IF
 	input				ir, // 
 
 	// "wishbone" bus
@@ -106,14 +107,20 @@ wire txdone = txcount == 5'd0 /* synthesis keep */;
 reg ir_r;
 wire ir_edge;
 
-// Instantiate the Unit Under Test (UUT)
-ioc_irq  #(.ADDRESS(2'b01), .PERMBITS(8'h80), .CANCLEAR(8'b01111111)) IRQA
+// IRQ A bit 0 follows BUSY (IL6). Bit 2 latches a falling edge of
+// /ACK until software writes a one to the corresponding clear bit.
+reg pack_prev;
+always @(posedge clkcpu) pack_prev <= por ? 1'b1 : pack_n;
+wire pack_fall = pack_prev && !pack_n;
+
+ioc_irq #(.ADDRESS(2'b01), .PERMBITS(8'h80), .CANCLEAR(8'h7e),
+          .SAMPLE_ON_CLEAR(8'h05)) IRQA
 (
 	.clkcpu 		( clkcpu 		 ),
 	.reset 		( por     		 ),
-	.i				( {timer[2].reload, timer[1].reload, timer[0].reload, por, ir_edge, 3'b000}),
+	.i				( {timer[2].reload, timer[1].reload, timer[0].reload, por, ir_edge, pack_fall, 1'b0, ~il[6]} ),
 	.irq			( irqa_req		 ),
-	.c				( 8'h00			 ),
+	.c				( {7'b0, il[6]} ),
 	.addr			( wb_adr[6:2]	 ),
 	.din			( wb_dat_i		 ),
 	.dout			( irqa_dout		 ),
@@ -239,7 +246,7 @@ end
 assign {select, sext} = wb_bank ? ((8'd1 << wb_bank) | 8'd1) : 8'd0;
 						
 assign c_out = ctrl_state;
-assign ctrl_dout = { ir, 1'b1, c_in & c_out }; 
+assign ctrl_dout = { ir, pack_n, c_in & c_out };
 
 assign ir_edge = ~ir_r & ir;
 

@@ -5,10 +5,11 @@ from oaknut.adfs import ADFS, ADFS_E
 from oaknut.basic import BASIC_V, detokenise, tokenise
 
 
-def build(path):
+def build(path, joystick=False):
     if path.exists():
         raise FileExistsError(path)
-    source = Path(__file__).with_name("ARM3Check.bas").read_text(encoding="ascii")
+    name = "JoyCheck" if joystick else "ARM3Check"
+    source = Path(__file__).with_name(name + ".bas").read_text(encoding="ascii")
     program = tokenise(source, dialect=BASIC_V)
     readme = (
         "Archie ARM3 timing check\n\n"
@@ -19,12 +20,21 @@ def build(path):
         "Use the same display mode for comparisons. Record all three rows.\n"
         "Source is a plain-text copy of the BASIC V program.\n"
     )
-    with ADFS.create_file(path, ADFS_E, title="ARM3Check") as disk:
-        (disk.root / "$.ARM3Check").write_bytes(program, filetype=0xFFB)
+    if joystick:
+        readme = (
+            "Archie ARM3 TEST10 joystick monitor for RISC OS 3.1 only.\n"
+            "Start with no printer or joystick driver running.\n"
+            "Double-click JoyCheck and move each pad separately.\n"
+            "U D L R and 1 should agree across all three rows.\n"
+            "Only Serial Pt has a second fire button. Check probe OK.\n"
+            "Press Q to exit. Source holds the plain-text BASIC program.\n"
+        )
+    with ADFS.create_file(path, ADFS_E, title=name) as disk:
+        (disk.root / f"$.{name}").write_bytes(program, filetype=0xFFB)
         (disk.root / "$.ReadMe").write_bytes(readme.encode("ascii"), filetype=0xFFF)
         (disk.root / "$.Source").write_bytes(source.encode("ascii"), filetype=0xFFF)
     with ADFS.from_file(path, read_only=True) as disk:
-        entry = disk.root / "$.ARM3Check"
+        entry = disk.root / f"$.{name}"
         if entry.read_bytes() != program or (entry.stat().load_address >> 8) & 0xFFF != 0xFFB:
             raise ValueError("BASIC file verification failed")
         if tokenise(detokenise(program, dialect=BASIC_V), dialect=BASIC_V) != program:
@@ -40,6 +50,8 @@ def build(path):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Build the ARM3Check test floppy")
+    parser = argparse.ArgumentParser(description="Build an Archie ARM3 test floppy")
     parser.add_argument("image", type=Path)
-    build(parser.parse_args().image)
+    parser.add_argument("--joystick", action="store_true", help="build JoyCheck instead of ARM3Check")
+    args = parser.parse_args()
+    build(args.image, args.joystick)

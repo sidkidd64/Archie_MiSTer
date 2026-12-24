@@ -30,7 +30,9 @@
  module ioc_irq #(
  parameter ADDRESS=2'b01, 
  parameter CANCLEAR=8'b1111_1111, 
- parameter PERMBITS=8'h00) 
+ parameter PERMBITS=8'h00,
+ // External lines sampled even during a write to the IRQ clear register.
+ parameter SAMPLE_ON_CLEAR=8'h00)
  (
 	
 		input 	 			clkcpu, // cpu bus clock domain
@@ -54,6 +56,9 @@ reg	[7:0]	status = 8'h00;
 
 wire		selected = ~addr[6] & (addr[5:4] == ADDRESS);
 
+wire [7:0] next_status = (status & (CANCLEAR | ~c)) | i | PERMBITS;
+wire [7:0] clear_source = (next_status & SAMPLE_ON_CLEAR) | (status & ~SAMPLE_ON_CLEAR);
+
 always @(posedge clkcpu) begin
 
 	if (reset) begin
@@ -61,12 +66,12 @@ always @(posedge clkcpu) begin
 		status <= 8'h00;
 	end else begin
 
-		status <= status & CANCLEAR | status & ~CANCLEAR & ~c | i | PERMBITS;
+		status <= next_status;
 
 		if (selected & write) begin
 			if (addr[3:2] == 2'b10)  mask <= din;
 			if (addr[3:2] == 2'b01) begin
-				status <= (status & ~CANCLEAR) | (status & ~din & CANCLEAR) | PERMBITS;
+				status <= (clear_source & ~(din & CANCLEAR)) | PERMBITS;
 			end
 		end
 	end

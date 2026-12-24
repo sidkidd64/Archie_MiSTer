@@ -19,7 +19,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 //
 
-module archimedes_top #(parameter CLKCPU, parameter ARM3_MODE = 0)
+module archimedes_top #(parameter CLKCPU = 42000000, parameter ARM3_MODE = 0)
 (
 	// base CPU Clock
 	input          CLKCPU_I,
@@ -103,8 +103,9 @@ module archimedes_top #(parameter CLKCPU, parameter ARM3_MODE = 0)
 	input    [7:0] KBD_IN_DATA,
 	input          KBD_IN_STROBE,
 
-	input    [4:0] JOYSTICK0,
-	input    [4:0] JOYSTICK1,
+	// Native MiSTer order, active high: Fire 2, Fire, Up, Down, Left, Right.
+	input    [5:0] JOYSTICK0,
+	input    [5:0] JOYSTICK1,
 
 	// audio signal.
 	output  [15:0] AUDIO_L,
@@ -306,6 +307,24 @@ wire floppy_drq;
 
 wire ioc_clk7m_en;
 
+// Acorn and The Serial Port use the opposite direction order to MiSTer.
+wire [4:0] joy0 = {JOYSTICK0[4], JOYSTICK0[0], JOYSTICK0[1], JOYSTICK0[2], JOYSTICK0[3]};
+wire [4:0] joy1 = {JOYSTICK1[4], JOYSTICK1[0], JOYSTICK1[1], JOYSTICK1[2], JOYSTICK1[3]};
+
+// The Serial Port / Vertical Twist. D5 is the identification link. Multiple
+// selected rows are ORed, and held rows follow live changes on either pad.
+wire [6:0] printer_select;
+wire printer_busy  =  |(printer_select & {JOYSTICK0[5], 1'b1, joy0});
+wire printer_ack_n = ~|(printer_select & {JOYSTICK1[5], 1'b1, joy1});
+
+// RTFM replaces the Econet controller (IOC bank 2). The two LS240s
+// drive different data bits. Only offsets +4 and +8 return stick data.
+wire rtfm_en = ARM3_MODE && ioc_cs && cpu_address[21] && ioc_select[2] &&
+               !cpu_we && (cpu_address[3] ^ cpu_address[2]);
+wire [7:0] rtfm_data = cpu_address[3] ?
+        {JOYSTICK1[3:1], JOYSTICK1[4], JOYSTICK1[0], 3'b000} :
+        {3'b000, JOYSTICK0[4:0]};
+
 ioc IOC(
 
 	.clkcpu        ( CLKCPU_I           ),
@@ -316,7 +335,8 @@ ioc IOC(
 
 	.fh            ( {floppy_firq, floppy_drq}),
 
-	.il            ( {6'b1111, sirq_n, 1'b1 }),
+	.il            ( {1'b1, ~printer_busy, 4'hf, sirq_n, 1'b1} ),
+	.pack_n        ( printer_ack_n      ),
 
 	.c_in          ( ioc_cin            ),
 	.c_out         ( ioc_cout           ),
@@ -447,6 +467,9 @@ wire       latches_en = ioc_cs & ioc_select[5] & (ioc_speed == 2'd2);
 latches LATCHES(
 
 	.clkcpu        ( CLKCPU_I             ),
+	.reset         ( RESET_I              ),
+	.printer_en    ( ARM3_MODE && cpu_address[21] ),
+	.printer_select( printer_select       ),
 
 	.wb_cyc        ( cpu_cyc & latches_en ),
 	.wb_stb        ( cpu_stb & latches_en ),
@@ -463,8 +486,8 @@ latches LATCHES(
 	.floppy_density( floppy_density       ),
 	.floppy_reset  ( floppy_reset         ),
 
-	.joy0          ( JOYSTICK0            ),
-	.joy1          ( JOYSTICK1            ),
+	.joy0          ( ~joy0                ),
+	.joy1          ( ~joy1                ),
 
 	.baseclk       ( VIDBASECLK_O         ),
 	.syncpol       ( VIDSYNCPOL_O         )
@@ -473,6 +496,7 @@ latches LATCHES(
 
 assign MEM_DAT_O = cpu_dat_o;
 assign cpu_dat_i = floppy_en          ? {24'd0, floppy_dat_o} :
+						 rtfm_en            ? {24'd0, rtfm_data} :
 						 latches_en         ? {24'd0, latches_dat_o} :
 						 podules_en         ? {16'd0, podule_rdata} :
 						 ioc_cs & ~ioc_sext ? {24'd0, ioc_dat_o} :

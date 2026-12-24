@@ -4,6 +4,37 @@ Target: Acorn A3000 with an ARM3 upgrade (25 MHz FCLK / 8 MHz MCLK).
 Upstream: MiSTer-devel/Archie_MiSTer, commit
 `f12623a9f2dbb080fdf5f0302ad715b375633c92`.
 
+## TEST10 joystick interfaces
+
+Both add-ons mirror the same two MiSTer inputs as the existing Acorn
+ports. They are enabled together in the ARM3 build. No Main_MiSTer changes,
+external ROM, hotkey or OSD selection are needed. The standard build keeps
+its single-button Acorn ports. For a live test see [JoyCheck](bench/README.md#test10-joystick-monitor).
+
+* **RTFM** uses the Econet socket, IOC bank 2. At `&033A0004`, right,
+  left, down, up and fire correspond to bits 0, 1, 2, 3 and 4. At
+  `&033A0008` they correspond to bits 3, 5, 6, 7 and 4. Both are active
+  high. The asymmetry matches the IC3/IC1 wiring in the
+  [RTFM board schematic](https://github.com/reeshub/archimedes-rtfm-joystick-interface/blob/master/Darren%20Shepherd/RTFM2Project/RTFM.sch)
+  and the ReadJoy example provided with the driver. Unused data bits
+  read as zero. Offsets 0 and 12 retain open-bus reads. Writes are ignored.
+* **The Serial Port / Vertical Twist** uses the parallel printer port.
+  Write active-low selections to `&03350010`. Bits 0–4 select up, down,
+  left, right and fire, bit 5 is the identification link, bit 6 selects
+  fire 2 and bit 7 is ignored. Pad 1 drives BUSY (IRQ A status bit 0).
+  Pad 2 drives /ACK (IOC control bit 6), whose falling edge latches
+  IRQ A bit 2. Writing `&DF` selects the link on both ports, `&FF`
+  releases them. The firmware should leave the printer port idle when
+  done. See the [A3000 technical manual](https://chrisacorns.computinghistory.org.uk/docs/Acorn/Manuals/Acorn_A3000TRM.pdf#page=8)
+  and the [interface model](https://github.com/mamedev/mame/blob/master/src/devices/bus/centronics/spjoy.cpp).
+
+The joystick regression in `run.sh` drives the CPU bus of `archimedes_top`
+in both configurations with the real MEMC decode, latches and IOC. It
+checks both port layouts, all 256 printer writes, live inputs, identification,
+IRQ masking, clearing and simultaneous events, privilege checks and reset.
+It omits Amber, video and drives for this test. Test the final fitted core
+with real software too, especially titles that probe multiple adapters.
+
 ## Design
 
 - Keep Amber A23's ARMv2a execution pipeline, existing ARM3 ID

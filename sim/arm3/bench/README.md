@@ -26,6 +26,25 @@ The builder refuses to replace an existing file, reopens the image,
 validates the directory and map, and verifies the BASIC token stream
 and the plain-text source.
 
+## TEST10 joystick monitor
+
+Build the separate ADFS E floppy using the same environment.
+
+```sh
+python3 sim/arm3/bench/build_disk.py --joystick JoyCheck.adf
+```
+
+On the **Archie ARM3 TEST10** core with RISC OS 3.1, double-click
+**JoyCheck** with printer and joystick drivers inactive. Move each
+pad separately, then test both together. The RTFM, Serial Pt and Acorn
+rows should agree for U/D/L/R and fire 1. Only Serial Pt tracks fire 2.
+The probe checks both printer data patterns `&DF` and `&FF`. Press Q to quit.
+
+JoyCheck uses 26-bit ARM code to read hardware directly. Run it only on
+this core. It stops before writing if a printer IRQ is enabled, leaves
+the printer data latch at `&FF`, clears the ACK event only if none was
+pending before the scan, and leaves interrupt masks unchanged.
+
 ## What the simulation measures
 
 Run `bash sim/arm3/run.sh` from the repository root. The CPU testbench

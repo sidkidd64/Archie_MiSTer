@@ -16,6 +16,13 @@ if [[ -n ${ALTERA_MF_SIM:-} ]]; then
 else
     args+=(-DARM3_PORTABLE_SIM)
 fi
+# Exercise the real bus decode and IOC in both builds. -i leaves Amber,
+# VIDC, IDE and FDC out of this isolated I/O test only.
+for arm3 in 0 1; do
+    "$iv" "${args[@]}" -g2012 -i -s tb_joysticks -Ptb_joysticks.ARM3_MODE="$arm3" -o "$work/joy" \
+        rtl/{archimedes_top,memc,memc_translator,latches,ioc,ioc_irq}.v sim/arm3/tb_joysticks.sv
+    "$vvp" "$work/joy"
+done
 "$iv" "${args[@]}" -g2012 -s tb_arm3_data_ram -o "$work/ram" \
     rtl/amber/arm3_fetch.v sim/arm3/tb_arm3_data_ram.sv
 "$vvp" "$work/ram"

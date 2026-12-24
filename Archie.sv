@@ -55,7 +55,11 @@ video_freak video_freak
 `include "build_id.v" 
 localparam CONF_STR = {
 	"ARCHIE;;",
+`ifdef ARCHIE_ARM3
+	"J,Fire,Fire 2;",
+`else
 	"J,Fire;",
+`endif
 	"V,v",`BUILD_DATE
 };
 
@@ -355,8 +359,8 @@ archimedes_top #(.CLKCPU(CLKSYS), .ARM3_MODE(ARM3_MODE)) ARCHIMEDES
 	.KBD_IN_DATA    ( kbd_in_data    ),
 	.KBD_IN_STROBE  ( kbd_in_strobe  ),
 
-	.JOYSTICK0		 (~{joyA[4],joyA[0],joyA[1],joyA[2],joyA[3]}),
-	.JOYSTICK1		 (~{joyB[4],joyB[0],joyB[1],joyB[2],joyB[3]}),
+	.JOYSTICK0       ( joyA[5:0]      ),
+	.JOYSTICK1       ( joyB[5:0]      ),
 	.VIDBASECLK_O	 ( pixbaseclk_select ),
 	.VIDSYNCPOL_O	 ( )
 );
